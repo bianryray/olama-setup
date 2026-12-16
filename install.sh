@@ -77,7 +77,13 @@ if $FORCE_CPU; then
     echo "[GPU] Forced CPU-only mode."
 else
     echo "[GPU] Detecting GPU..."
-    eval "$(bash "$SCRIPT_DIR/scripts/detect-gpu.sh")"
+    # Read the detector's KEY=VALUE lines as text (never execute them: GPU
+    # names contain spaces, e.g. "NVIDIA GeForce RTX 3070 Laptop GPU").
+    GPU_OUT="$(bash "$SCRIPT_DIR/scripts/detect-gpu.sh")"
+    GPU_TYPE="$(sed -n 's/^GPU_TYPE=//p' <<< "$GPU_OUT" | head -1)"
+    GPU_NAME="$(sed -n 's/^GPU_NAME=//p' <<< "$GPU_OUT" | head -1)"
+    GPU_TYPE="${GPU_TYPE:-cpu}"
+    GPU_NAME="${GPU_NAME:-None}"
     echo "[GPU] Detected: $GPU_TYPE ($GPU_NAME)"
 fi
 echo ""

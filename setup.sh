@@ -17,8 +17,6 @@ MODELS="$(env_get MODELS)"
 MODELS="${MODELS:-qwen3:14b,qwen2.5-coder:7b}"
 OLLAMA_PORT="$(env_get OLLAMA_PORT)"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
-WEBUI_PORT="$(env_get WEBUI_PORT)"
-WEBUI_PORT="${WEBUI_PORT:-3000}"
 
 echo "=== Ollama Model Setup ==="
 echo ""
@@ -65,9 +63,3 @@ if [[ ${#FAILED[@]} -gt 0 ]]; then
 fi
 
 echo "=== All $COUNT models pulled ==="
-echo ""
-echo "Open WebUI:  http://localhost:$WEBUI_PORT"
-echo "Ollama API:  http://localhost:$OLLAMA_PORT"
-echo ""
-echo "Pull additional models with:"
-echo "  docker exec ollama ollama pull <model-name>"
