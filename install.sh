@@ -101,7 +101,7 @@ GPU_TYPE=$GPU_TYPE
 OLLAMA_PORT=${CUSTOM_PORT:-11434}
 WEBUI_PORT=${CUSTOM_WEBUI_PORT:-3000}
 WEBUI_AUTH=true
-MODELS=${CUSTOM_MODELS:-qwen2.5:14b,qwen2.5-coder:7b}
+MODELS=${CUSTOM_MODELS:-qwen3:14b,qwen2.5-coder:7b}
 EOF
 echo "[Config] .env created."
 echo ""
@@ -137,7 +137,7 @@ echo "  --- Agent Integration ---"
 echo ""
 echo "  curl (generate):"
 echo "    curl http://localhost:$OLLAMA_PORT/api/generate -d '{"
-echo "      \"model\": \"qwen2.5:14b\","
+echo "      \"model\": \"qwen3:14b\","
 echo "      \"prompt\": \"Hello\""
 echo "    }'"
 echo ""

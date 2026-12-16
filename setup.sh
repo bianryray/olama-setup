@@ -10,7 +10,7 @@ if [[ -f .env ]]; then
     source .env
 fi
 
-MODELS="${MODELS:-qwen2.5:14b,qwen2.5-coder:7b}"
+MODELS="${MODELS:-qwen3:14b,qwen2.5-coder:7b}"
 
 echo "=== Ollama Model Setup ==="
 echo ""
