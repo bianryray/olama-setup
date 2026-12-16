@@ -95,6 +95,9 @@ echo ""
 # Four sets per hardware tier (checked against ollama.com in Dec 2026, Ollama
 # 0.40.22). Sizes are the default 4-bit downloads; one model is loaded at a
 # time, so each has to fit in VRAM on its own (with room left for the context).
+# Every model here supports tool calling, which Open WebUI uses by default:
+# qwen2.5-coder and gemma3 are left out (they print tool calls as text or reject
+# them), as is the abliterated qwen3-coder build (no tool support).
 #   qwen                Alibaba's Qwen: the strongest for coding at each size
 #   uncensored          community "abliterated" Qwen builds (huihui_ai), refusals removed
 #   western             Google Gemma 4 / OpenAI gpt-oss
@@ -111,42 +114,35 @@ if (( VRAM_GB >= 22 )); then    # RTX 3090 / 4090 (24 GB)
     WHY="${VRAM_GB} GB GPU"
     CONTEXT=32768
     SET_QWEN="qwen3.8:27b,qwen3-coder:30b"
-    SET_UNCENSORED="$H/qwen3.8-abliterated:27b,$H/qwen3-coder-abliterated:30b"
+    SET_UNCENSORED="$H/qwen3.8-abliterated:27b"
     SET_WESTERN="gemma4:31b,gpt-oss:20b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:31b,$H/gpt-oss-abliterated:20b"
 elif (( VRAM_GB >= 14 )); then  # 16 GB cards
     WHY="${VRAM_GB} GB GPU"
     CONTEXT=16384
-    SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
-    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
+    SET_QWEN="qwen3.5:9b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:9b"
     SET_WESTERN="gemma4:12b,gpt-oss:20b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b,$H/gpt-oss-abliterated:20b"
-elif (( VRAM_GB >= 10 )); then  # RTX 3080 Ti / 4070 (12 GB)
+elif (( VRAM_GB >= 6 )); then   # RTX 3070 / 3080 Ti / 4060 / 4070 (8-12 GB)
     WHY="${VRAM_GB} GB GPU"
-    CONTEXT=16384
-    SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
-    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
-    SET_WESTERN="gemma4:12b"
-    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b"
-elif (( VRAM_GB >= 6 )); then   # RTX 3070 / 4060 (8 GB)
-    WHY="${VRAM_GB} GB GPU"
-    CONTEXT=8192
-    SET_QWEN="qwen3.5:9b,qwen2.5-coder:7b"
-    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:7b"
-    SET_WESTERN="gemma4:e4b"
+    if (( VRAM_GB >= 10 )); then CONTEXT=16384; else CONTEXT=8192; fi
+    SET_QWEN="qwen3.5:9b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:9b"
+    if (( VRAM_GB >= 10 )); then SET_WESTERN="gemma4:12b"; else SET_WESTERN="gemma4:e4b"; fi
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b"
 elif (( VRAM_GB >= 4 || RAM_GB >= 16 )); then
     if (( VRAM_GB >= 4 )); then WHY="${VRAM_GB} GB GPU"; else WHY="no GPU, ${RAM_GB} GB RAM"; fi
-    SET_QWEN="qwen3.5:4b,qwen2.5-coder:3b"
-    SET_UNCENSORED="$H/qwen3.5-abliterated:4B,$H/qwen2.5-coder-abliterate:3b"
+    SET_QWEN="qwen3.5:4b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:4B"
     SET_WESTERN="gemma4:e2b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:e2b"
 else
     WHY="no GPU, ${RAM_GB} GB RAM"
-    SET_QWEN="qwen3.5:2b,qwen2.5-coder:1.5b"
-    SET_UNCENSORED="$H/qwen3.5-abliterated:2B,$H/qwen2.5-coder-abliterate:1.5b"
-    SET_WESTERN="gemma3:1b"
-    SET_WESTERN_UNCENSORED="$H/gemma3-abliterated:1b"
+    SET_QWEN="qwen3.5:2b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:2B"
+    SET_WESTERN="gemma4:e2b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:e2b"
 fi
 model_set() {
     case "$1" in

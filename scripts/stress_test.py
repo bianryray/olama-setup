@@ -3,7 +3,7 @@
 
 Standard library only. Examples:
     python scripts/stress_test.py
-    python scripts/stress_test.py --model qwen2.5-coder:7b --levels 1,2,4,8 --requests 8
+    python scripts/stress_test.py --model qwen3.5:9b --levels 1,2,4,8 --requests 8
     python scripts/stress_test.py --url http://192.168.1.50:11434
 
 For each concurrency level it reports success/failure counts, latency (p50/p95),

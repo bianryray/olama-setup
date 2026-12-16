@@ -139,13 +139,15 @@ What each set installs:
 | GPU memory | Qwen | Non-Chinese |
 |---|---|---|
 | 24 GB (3090/4090) | `qwen3.8:27b`, `qwen3-coder:30b` | `gemma4:31b`, `gpt-oss:20b` |
-| 16 GB | `qwen3.5:9b`, `qwen2.5-coder:14b` | `gemma4:12b`, `gpt-oss:20b` |
-| 12 GB (3080 Ti) | `qwen3.5:9b`, `qwen2.5-coder:14b` | `gemma4:12b` |
-| 8 GB (3070) | `qwen3.5:9b`, `qwen2.5-coder:7b` | `gemma4:e4b` |
-| 4 GB / CPU | `qwen3.5:4b`, `qwen2.5-coder:3b` | `gemma4:e2b` |
+| 16 GB | `qwen3.5:9b` | `gemma4:12b`, `gpt-oss:20b` |
+| 12 GB (3080 Ti) | `qwen3.5:9b` | `gemma4:12b` |
+| 8 GB (3070) | `qwen3.5:9b` | `gemma4:e4b` |
+| 4 GB / CPU | `qwen3.5:4b` | `gemma4:e2b` |
 
 The uncensored sets are the same models from `huihui_ai` (e.g.
-`huihui_ai/qwen3.8-abliterated:27b`).
+`huihui_ai/qwen3.8-abliterated:27b`). Every model offered supports tool calling, which Open
+WebUI uses by default; older models such as `qwen2.5-coder` and `gemma3` are left out because
+they print tool calls as text or reject them.
 
 - **Privacy:** every model runs on this machine. Prompts and chats are never sent to the
   model's maker, whatever its origin.
@@ -361,7 +363,7 @@ Measure how the server holds up with several people using it at once (Python 3, 
 
 ```bash
 python scripts/stress_test.py                          # first installed model, 1/2/4/8 users
-python scripts/stress_test.py --model qwen2.5-coder:7b --levels 1,4,8,16
+python scripts/stress_test.py --model qwen3.5:9b --levels 1,4,8,16
 python scripts/stress_test.py --url http://<host-ip>:11434   # from another device
 ```
 

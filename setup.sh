@@ -14,7 +14,7 @@ env_get() {
 }
 
 MODELS="$(env_get MODELS)"
-MODELS="${MODELS:-qwen3.5:9b,qwen2.5-coder:7b}"
+MODELS="${MODELS:-qwen3.5:9b}"
 OLLAMA_PORT="$(env_get OLLAMA_PORT)"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 
