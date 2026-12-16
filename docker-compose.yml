@@ -53,6 +53,9 @@ services:
       # These two only apply on first start; afterwards the Admin Panel setting wins.
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-true}
       - ENABLE_API_KEYS=${ENABLE_API_KEYS:-true}
+      # Defaults for every model (a model's own settings win). "Ask User" is off:
+      # small local models call it without the answer options it requires, so it fails.
+      - DEFAULT_MODEL_METADATA=${DEFAULT_MODEL_METADATA:-{}}
       - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
     security_opt:
       - no-new-privileges:true

@@ -304,6 +304,7 @@ env_default OLLAMA_KEEP_ALIVE 30m
 env_default OLLAMA_CONTEXT_LENGTH "$CONTEXT"
 env_default OLLAMA_KV_CACHE_TYPE q8_0
 env_default ENABLE_API_KEYS true
+env_default DEFAULT_MODEL_METADATA "'{\"builtinTools\":{\"user_input\":false}}'"
 env_default OLLAMA_NUM_PARALLEL ""
 env_default OLLAMA_MAX_LOADED_MODELS ""
 env_default WEBUI_AUTH true

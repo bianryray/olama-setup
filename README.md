@@ -155,6 +155,13 @@ The uncensored sets are the same models from `huihui_ai` (e.g.
   Removing refusals costs a little quality, and they will answer anything, so think about
   who gets access to them (Admin Panel > Settings > Models can limit a model to some users).
 
+**Built-in tools:** Open WebUI lets models use tools (search chats, memory, time, ...). The
+"Ask User" tool is turned off for all models (`DEFAULT_MODEL_METADATA` in `.env`): small local
+models call it without the answer options it needs, so every call fails. Older models that
+can't use tools at all (e.g. `qwen2.5-coder`) may print tool calls as text such as
+`{"name": ...}`; for those, untick **Builtin Tools** under the model's Capabilities in
+**Admin Panel > Settings > Models**.
+
 Users pick a model per chat from the dropdown at the top; Ollama loads it on first use and
 unloads it after `OLLAMA_KEEP_ALIVE`. Installed models cost only disk space (3-20 GB each).
 
