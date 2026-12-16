@@ -88,6 +88,26 @@ else
 fi
 echo ""
 
+# --- Step 2b: Recommend models for this hardware ---
+# Sizes are the default 4-bit downloads; one model is loaded at a time, so each
+# has to fit in VRAM on its own (with room left for the context).
+VRAM_GB=0
+if [[ "$GPU_TYPE" == "nvidia" ]]; then
+    VRAM_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc '0-9')"
+    VRAM_GB=$(( ${VRAM_MB:-0} / 1024 ))
+fi
+RAM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 / 1024 ))
+if   (( VRAM_GB >= 22 )); then RECOMMENDED="qwen3:32b,qwen2.5-coder:14b"; WHY="${VRAM_GB} GB GPU"
+elif (( VRAM_GB >= 14 )); then RECOMMENDED="qwen3:14b,qwen2.5-coder:14b"; WHY="${VRAM_GB} GB GPU"
+elif (( VRAM_GB >= 10 )); then RECOMMENDED="qwen3:14b,qwen2.5-coder:7b";  WHY="${VRAM_GB} GB GPU"
+elif (( VRAM_GB >= 6 ));  then RECOMMENDED="qwen3:8b,qwen2.5-coder:7b";   WHY="${VRAM_GB} GB GPU"
+elif (( VRAM_GB >= 4 ));  then RECOMMENDED="qwen3:4b,qwen2.5-coder:3b";   WHY="${VRAM_GB} GB GPU"
+elif (( RAM_GB >= 16 ));  then RECOMMENDED="qwen3:4b,qwen2.5-coder:3b";   WHY="no GPU, ${RAM_GB} GB RAM"
+else                           RECOMMENDED="qwen3:1.7b,qwen2.5-coder:1.5b"; WHY="no GPU, ${RAM_GB} GB RAM"
+fi
+echo "[Models] Recommended for this machine ($WHY): $RECOMMENDED"
+echo ""
+
 # --- Step 3: Install Docker ---
 echo "[Docker] Checking Docker installation..."
 bash "$SCRIPT_DIR/scripts/install-docker.sh"
@@ -134,7 +154,22 @@ env_default OLLAMA_PORT 11434
 env_default WEBUI_PORT 3000
 env_default OLLAMA_BIND 0.0.0.0
 env_default WEBUI_BIND 0.0.0.0
-env_default MODELS "qwen3:14b,qwen2.5-coder:7b"
+if [[ -z "$CUSTOM_MODELS" ]] && ! grep -q '^MODELS=.' "$ENV_FILE"; then
+    CHOSEN="$RECOMMENDED"
+    if [[ -t 0 ]]; then
+        echo ""
+        echo "[Models] Recommended: $RECOMMENDED"
+        echo "         Browse others at https://ollama.com/library"
+        read -r -p "         Press Enter to use these, or type your own comma-separated list: " ANSWER || ANSWER=""
+        ANSWER="$(echo "$ANSWER" | tr -d ' ')"
+        [[ -n "$ANSWER" ]] && CHOSEN="$ANSWER"
+    fi
+    env_set MODELS "$CHOSEN"
+    echo "[Models] Using: $CHOSEN (change MODELS in .env and re-run the installer to add more)"
+elif [[ -z "$CUSTOM_MODELS" ]]; then
+    CURRENT="$(env_get MODELS)"
+    [[ "$CURRENT" != "$RECOMMENDED" ]] && echo "[Models] Keeping your models: $CURRENT (recommended here: $RECOMMENDED)"
+fi
 env_default OLLAMA_VERSION 0.40.22
 env_default OPEN_WEBUI_VERSION v0.14.0
 env_default OLLAMA_KEEP_ALIVE 30m
