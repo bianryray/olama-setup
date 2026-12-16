@@ -1,0 +1,19 @@
+# Let's Encrypt overlay (HTTPS_MODE=letsencrypt): a publicly trusted certificate
+# for HTTPS_DOMAIN, obtained with a DNS challenge. Nothing needs to be reachable
+# from the internet; only your DNS provider's API is used. Credentials go in dns.env.
+
+services:
+  traefik:
+    env_file:
+      - dns.env
+    environment:
+      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_DNSCHALLENGE_PROVIDER=${DNS_PROVIDER:?DNS_PROVIDER must be set in .env for HTTPS_MODE=letsencrypt}
+      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_DNSCHALLENGE_RESOLVERS=1.1.1.1:53,8.8.8.8:53
+      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_STORAGE=/acme/acme.json
+      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_EMAIL=${ACME_EMAIL:-}
+      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_CASERVER=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+    volumes:
+      - traefik_acme:/acme
+
+volumes:
+  traefik_acme:

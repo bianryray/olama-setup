@@ -34,7 +34,13 @@ if errorlevel 1 (
     exit /b 1
 )
 for /f "tokens=2 delims==" %%p in ('findstr /b "WEBUI_PORT=" .env') do set WEBUI_PORT=%%p
+for /f "tokens=2 delims==" %%p in ('findstr /b "HTTPS_MODE=" .env') do set HTTPS_MODE=%%p
+for /f "tokens=2 delims==" %%p in ('findstr /b "HTTPS_DOMAIN=" .env') do set HTTPS_DOMAIN=%%p
 if not defined WEBUI_PORT set WEBUI_PORT=3000
+set URL=https://localhost
+if "%HTTPS_MODE%"=="off" set URL=http://localhost:%WEBUI_PORT%
+if not defined HTTPS_MODE set URL=http://localhost:%WEBUI_PORT%
+if "%HTTPS_MODE%"=="letsencrypt" set URL=https://%HTTPS_DOMAIN%
 echo.
-echo Running. Open WebUI: http://localhost:%WEBUI_PORT%
+echo Running. Open WebUI: %URL%
 timeout /t 5 >nul

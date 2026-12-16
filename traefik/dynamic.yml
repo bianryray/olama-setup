@@ -1,0 +1,60 @@
+# Traefik routing for the portal. This file is a Go template: Traefik fills in
+# the env placeholders below from the container environment (set from .env).
+{{ $mode := env "HTTPS_MODE" }}{{ $port := env "HTTPS_PORT" }}
+http:
+  routers:
+    portal:
+      entryPoints: [websecure]
+      rule: "PathPrefix(`/`)"
+      service: open-webui
+      middlewares: [security-headers]
+{{- if eq $mode "letsencrypt" }}
+      tls:
+        certResolver: le
+        domains:
+          - main: "{{ env "HTTPS_DOMAIN" }}"
+{{- else }}
+      tls: {}
+{{- end }}
+
+    # Plain HTTP on port 80 and the old portal port: send everyone to HTTPS.
+    to-https:
+      entryPoints: [web, legacy]
+      rule: "PathPrefix(`/`)"
+      service: noop@internal
+      middlewares: [redirect-https]
+
+  middlewares:
+    redirect-https:
+      redirectRegex:
+        regex: "^https?://([^/:]+)(:[0-9]+)?(.*)$"
+        replacement: "https://{{ if eq $mode "letsencrypt" }}{{ env "HTTPS_DOMAIN" }}{{ else }}${1}{{ end }}{{ if ne $port "443" }}:{{ $port }}{{ end }}${3}"
+        permanent: false
+
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        customFrameOptionsValue: SAMEORIGIN
+        referrerPolicy: strict-origin-when-cross-origin
+{{- if eq $mode "letsencrypt" }}
+        # HSTS only with a publicly trusted certificate: with a self-signed one it
+        # would stop devices that haven't installed the CA from clicking through.
+        stsSeconds: 31536000
+{{- end }}
+
+  services:
+    open-webui:
+      loadBalancer:
+        servers:
+          - url: "http://open-webui:8080"
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: false
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/server.crt
+        keyFile: /certs/server.key

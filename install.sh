@@ -113,18 +113,13 @@ env_set() {
 env_default() {
     grep -q "^$1=" "$ENV_FILE" || printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"
 }
-
-# Docker cannot reach the Apple GPU, so Metal machines run the CPU stack.
-case "$GPU_TYPE" in
-    nvidia) COMPOSE_FILES="docker-compose.yml,docker-compose.nvidia.yml" ;;
-    amd)    COMPOSE_FILES="docker-compose.yml,docker-compose.amd.yml" ;;
-    *)      COMPOSE_FILES="docker-compose.yml" ;;
-esac
+# Read KEY from .env (without executing the file).
+env_get() {
+    grep "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' || true
+}
 
 # Hardware facts are refreshed on every run; everything else is only defaulted.
 env_set GPU_TYPE "$GPU_TYPE"
-env_set COMPOSE_PATH_SEPARATOR ","
-env_set COMPOSE_FILE "$COMPOSE_FILES"
 [[ -n "$CUSTOM_PORT" ]]       && env_set OLLAMA_PORT "$CUSTOM_PORT"
 [[ -n "$CUSTOM_WEBUI_PORT" ]] && env_set WEBUI_PORT "$CUSTOM_WEBUI_PORT"
 [[ -n "$CUSTOM_MODELS" ]]     && env_set MODELS "$CUSTOM_MODELS"
@@ -143,12 +138,80 @@ env_default WEBUI_AUTH true
 env_default WEBUI_NAME "\"Local AI\""
 env_default ENABLE_SIGNUP true
 env_default DEFAULT_USER_ROLE pending
+env_default HTTPS_MODE self-signed
+env_default HTTPS_PORT 443
+env_default HTTP_PORT 80
+env_default HTTPS_EXTRA_NAMES ""
+env_default HTTPS_DOMAIN ""
+env_default DNS_PROVIDER ""
+env_default ACME_EMAIL ""
+env_default TRAEFIK_VERSION v3.8.2
 if ! grep -q "^WEBUI_SECRET_KEY=." "$ENV_FILE"; then
     env_set WEBUI_SECRET_KEY "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     echo "[Config] Generated WEBUI_SECRET_KEY."
 fi
+
+# Docker cannot reach the Apple GPU, so Metal machines run the CPU stack.
+case "$GPU_TYPE" in
+    nvidia) COMPOSE_FILES="docker-compose.yml,docker-compose.nvidia.yml" ;;
+    amd)    COMPOSE_FILES="docker-compose.yml,docker-compose.amd.yml" ;;
+    *)      COMPOSE_FILES="docker-compose.yml" ;;
+esac
+
+HTTPS_MODE="$(env_get HTTPS_MODE)"
+case "$HTTPS_MODE" in
+    off) ;;
+    self-signed) COMPOSE_FILES="$COMPOSE_FILES,docker-compose.https.yml" ;;
+    letsencrypt)
+        COMPOSE_FILES="$COMPOSE_FILES,docker-compose.https.yml,docker-compose.letsencrypt.yml"
+        missing=""
+        [[ -n "$(env_get HTTPS_DOMAIN)" ]] || missing+=" HTTPS_DOMAIN"
+        [[ -n "$(env_get DNS_PROVIDER)" ]] || missing+=" DNS_PROVIDER"
+        if [[ ! -f "$SCRIPT_DIR/dns.env" ]]; then
+            cp "$SCRIPT_DIR/dns.env.example" "$SCRIPT_DIR/dns.env"
+            chmod 600 "$SCRIPT_DIR/dns.env" 2>/dev/null || true
+            missing+=" dns.env(credentials)"
+        elif ! grep -qE '^[A-Za-z_][A-Za-z0-9_]*=.+' "$SCRIPT_DIR/dns.env"; then
+            missing+=" dns.env(credentials)"
+        fi
+        if [[ -n "$missing" ]]; then
+            echo "ERROR: HTTPS_MODE=letsencrypt needs:$missing"
+            echo "  Set HTTPS_DOMAIN and DNS_PROVIDER in .env and your DNS API token in dns.env"
+            echo "  (created from dns.env.example), then run the installer again."
+            exit 1
+        fi
+        ;;
+    *)
+        echo "ERROR: HTTPS_MODE must be off, self-signed or letsencrypt (got '$HTTPS_MODE')."
+        exit 1
+        ;;
+esac
+env_set COMPOSE_PATH_SEPARATOR ","
+env_set COMPOSE_FILE "$COMPOSE_FILES"
 echo "[Config] .env ready ($ENV_FILE)."
 echo ""
+
+# --- Step 5b: HTTPS certificates ---
+if [[ "$HTTPS_MODE" != "off" ]]; then
+    # Names and IPs other devices may use to reach this machine. Under WSL the
+    # LAN addresses belong to Windows, so ask Windows for them.
+    HOST="$(hostname -s 2>/dev/null || hostname)"
+    HOST="$(echo "$HOST" | tr 'A-Z' 'a-z')"
+    if $IS_WSL && command -v powershell.exe >/dev/null 2>&1; then
+        WIN_HOST="$(powershell.exe -NoProfile -Command '$env:COMPUTERNAME' 2>/dev/null | tr -d '\r' | tr 'A-Z' 'a-z')"
+        [[ -n "$WIN_HOST" ]] && HOST="$WIN_HOST"
+        HOST_IPS="$(powershell.exe -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | Where-Object { \$_.InterfaceAlias -notmatch 'vEthernet|Loopback|WSL' } | ForEach-Object { \$_.IPAddress }" 2>/dev/null | tr -d '\r' | paste -sd, -)"
+    elif [[ "$OS" == "Darwin" ]]; then
+        HOST_IPS="$(for i in en0 en1 en2; do ipconfig getifaddr "$i" 2>/dev/null; done | paste -sd, -)"
+    else
+        HOST_IPS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | paste -sd, -)"
+    fi
+    CERT_NAMES="localhost,$HOST,$HOST.local,$HOST.lan"
+    EXTRA="$(env_get HTTPS_EXTRA_NAMES)"
+    [[ -n "$EXTRA" ]] && CERT_NAMES="$CERT_NAMES,$EXTRA"
+    bash "$SCRIPT_DIR/scripts/make-certs.sh" "$SCRIPT_DIR/certs" "$CERT_NAMES" "127.0.0.1,${HOST_IPS:-}"
+    echo ""
+fi
 
 # --- Step 6: Start services ---
 echo "[Docker] Starting Ollama + Open WebUI..."
@@ -169,8 +232,18 @@ echo "============================================"
 echo "  Setup Complete!"
 echo "============================================"
 echo ""
+HTTPS_PORT="$(env_get HTTPS_PORT)"
+PORT_SUFFIX=""; [[ "$HTTPS_PORT" != "443" ]] && PORT_SUFFIX=":$HTTPS_PORT"
 echo "  Ollama API:  http://localhost:$OLLAMA_PORT"
-echo "  Open WebUI:  http://localhost:$WEBUI_PORT"
+case "$HTTPS_MODE" in
+    off)         echo "  Open WebUI:  http://localhost:$WEBUI_PORT" ;;
+    letsencrypt) echo "  Open WebUI:  https://$(env_get HTTPS_DOMAIN)$PORT_SUFFIX" ;;
+    *)
+        echo "  Open WebUI:  https://localhost$PORT_SUFFIX  (or https://<this-PC's-IP>$PORT_SUFFIX)"
+        echo "  Local CA:    $SCRIPT_DIR/certs/local-ca.crt"
+        echo "               Install this on other devices to remove the browser warning."
+        ;;
+esac
 echo "  GPU:         $GPU_NAME ($GPU_TYPE)"
 echo ""
 echo "  --- Agent Integration ---"

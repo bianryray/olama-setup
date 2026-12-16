@@ -117,7 +117,19 @@ $code = $LASTEXITCODE
 
 Write-Host ""
 if ($code -eq 0) {
-    Write-Ok "Install finished. Open http://localhost:3000 and create your admin account."
+    # Trust the local CA on this PC so the browser shows no warning here.
+    $caFile = Join-Path $scriptDir "certs\local-ca.crt"
+    $url = "http://localhost:3000"
+    if (Test-Path $caFile) {
+        $url = "https://localhost"
+        $ca = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $caFile
+        if (-not (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $ca.Thumbprint)) {
+            Import-Certificate -FilePath $caFile -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            Write-Ok "[HTTPS] Local CA added to this PC's trusted certificates."
+        }
+        Write-Host "[HTTPS] For other devices, install: $caFile" -ForegroundColor White
+    }
+    Write-Ok "Install finished. Open $url and create your admin account."
     Write-Host "From now on use start.cmd / stop.cmd in this folder." -ForegroundColor White
 } else {
     Write-Fail "Install failed (exit code $code). Scroll up for the first error."

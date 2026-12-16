@@ -1,0 +1,53 @@
+# HTTPS overlay: Traefik terminates TLS in front of Open WebUI and redirects
+# plain HTTP (port 80 and the old WEBUI_PORT) to HTTPS. Open WebUI is then only
+# reachable through Traefik. Uses the self-signed certs in ./certs by default;
+# docker-compose.letsencrypt.yml adds a publicly trusted certificate on top.
+
+services:
+  traefik:
+    image: traefik:${TRAEFIK_VERSION:-v3.8.2}
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "${WEBUI_BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+      - "${WEBUI_BIND:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${WEBUI_BIND:-0.0.0.0}:${WEBUI_PORT:-3000}:3000"
+    environment:
+      - HTTPS_MODE=${HTTPS_MODE:-self-signed}
+      - HTTPS_DOMAIN=${HTTPS_DOMAIN:-}
+      - HTTPS_PORT=${HTTPS_PORT:-443}
+      - TRAEFIK_ENTRYPOINTS_WEB_ADDRESS=:80
+      - TRAEFIK_ENTRYPOINTS_LEGACY_ADDRESS=:3000
+      - TRAEFIK_ENTRYPOINTS_WEBSECURE_ADDRESS=:443
+      - TRAEFIK_PROVIDERS_FILE_FILENAME=/etc/traefik/dynamic.yml
+      - TRAEFIK_PING=true
+      - TRAEFIK_LOG_LEVEL=INFO
+      - TRAEFIK_GLOBAL_SENDANONYMOUSUSAGE=false
+      - TRAEFIK_GLOBAL_CHECKNEWVERSION=false
+      # Drop headers like X_Forwarded_For that could spoof the ones Traefik sets.
+      - TRAEFIK_GLOBAL_ALIASHEADERSSTRATEGY=delete
+    volumes:
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./certs/server.crt:/certs/server.crt:ro
+      - ./certs/server.key:/certs/server.key:ro
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      - open-webui
+
+  open-webui:
+    # Only reachable through Traefik.
+    ports: !reset []
+    environment:
+      - WEBUI_SESSION_COOKIE_SECURE=true
+      - WEBUI_AUTH_COOKIE_SECURE=true
