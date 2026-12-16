@@ -57,10 +57,10 @@ upgrades its database and older versions can't read it afterwards.
 
 ## First-Time Portal Setup
 
-1. Open `http://localhost:3000` on the host and sign up. **The first account becomes the admin**,
+1. Open `https://localhost` on the host and sign up. **The first account becomes the admin**,
    so do this before sharing the address.
-2. Other people sign up from their devices at `http://<host-ip>:3000` (find the IP with
-   `ipconfig` / `ip addr`). New accounts are **pending** until you approve them in
+2. Other people sign up from their devices at `https://<host-ip>` (find the IP with
+   `ipconfig` / `ip addr`); install the local CA on their device first (see HTTPS). New accounts are **pending** until you approve them in
    **Admin Panel > Users**.
 3. Optional: turn off sign-ups in **Admin Panel > Settings > General** and create accounts yourself.
 4. Optional: set a default model and create model presets (system prompts) under **Workspace**.
@@ -72,7 +72,8 @@ upgrades its database and older versions can't read it afterwards.
 | Docker | Container runtime (auto-installed if missing) |
 | NVIDIA Container Toolkit | GPU passthrough for Docker (Linux + NVIDIA only, auto-installed) |
 | Ollama | Local LLM inference server |
-| Open WebUI | Chat interface at `localhost:3000` |
+| Open WebUI | Chat interface at `https://localhost` |
+| Traefik | HTTPS in front of Open WebUI (self-signed or Let's Encrypt) |
 
 ## Requirements
 
@@ -170,17 +171,72 @@ from crewai import LLM
 llm = LLM(model="ollama/qwen3:14b", base_url="http://localhost:11434")
 ```
 
+## HTTPS
+
+The portal is served over HTTPS by Traefik. Plain `http://` on port 80 and the old
+`:3000` address redirect to HTTPS. Pick the mode with `HTTPS_MODE` in `.env`, then run the
+installer again.
+
+### `self-signed` (default)
+
+The installer creates a local certificate authority in `certs/` and a certificate for this
+machine's name (`<name>`, `<name>.local`, `<name>.lan`), `localhost` and its private IPs.
+On Windows the CA is added to the host's trusted certificates automatically.
+
+**Other devices** show a warning until you install `certs/local-ca.crt` on them once:
+
+| Device | How |
+|--------|-----|
+| Windows | Double-click the file > Install Certificate > Local Machine > "Trusted Root Certification Authorities" |
+| macOS | Double-click > add to System keychain > open it in Keychain Access > Trust > "Always Trust" |
+| iPhone / iPad | AirDrop or email it > Settings > Profile Downloaded > Install, then Settings > General > About > Certificate Trust Settings > turn it on |
+| Android | Settings > Security > Encryption & credentials > Install a certificate > CA certificate |
+| Linux | `sudo cp local-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates` |
+
+Firefox uses its own list on some systems: Settings > Privacy & Security > Certificates >
+View Certificates > Authorities > Import.
+
+The CA is **name-constrained**: it can only sign for `localhost`, private IP ranges, `.local`
+`.lan` `.home` `.internal` `.home.arpa` and this machine's name. Even if `certs/local-ca.key`
+leaked, it could not be used to impersonate real websites to devices that trust it.
+
+The certificate lasts about 2 years. Running the installer renews it when it's close to
+expiring, or when the machine's IP or name changed. Give the host a fixed IP (a DHCP
+reservation in your router) so the certificate keeps matching. Add more names with
+`HTTPS_EXTRA_NAMES=ai.lan`.
+
+### `letsencrypt` (CA-signed)
+
+A publicly trusted certificate for your own domain: no warnings and nothing to install on
+devices. It uses a DNS challenge, so nothing has to be reachable from the internet.
+
+1. Pick a name such as `ai.example.com` and point it at the host's LAN IP (an `A` record with
+   your DNS provider, or a local DNS entry in your router).
+2. In `.env`: `HTTPS_MODE=letsencrypt`, `HTTPS_DOMAIN=ai.example.com`, `DNS_PROVIDER=cloudflare`.
+3. Copy `dns.env.example` to `dns.env` and add your provider's API token
+   ([provider list and variable names](https://go-acme.github.io/lego/dns/)).
+4. Run the installer again, then open `https://ai.example.com`.
+
+Some routers block DNS answers that point to private IPs ("DNS rebinding protection"). If the
+name doesn't resolve on your network, add it as a local DNS entry in the router instead.
+
+### `off`
+
+Plain HTTP on `WEBUI_PORT`, as before.
+
 ## Security
 
 - **Ollama's API (port 11434) has no login.** Anyone who can reach it can run and pull
   models. Block it at your firewall, or set `OLLAMA_BIND=127.0.0.1` in `.env`, if only the
   portal should be used from other devices. Apps on other devices can use Open WebUI's
   OpenAI-compatible API with a per-user key instead (Open WebUI > Settings > Account > API Keys,
-  base URL `http://<host-ip>:3000/api`).
+  base URL `https://<host-ip>/api`).
 - **Open WebUI (port 3000)** requires a login; new users wait for admin approval.
 - `.env` holds `WEBUI_SECRET_KEY`: keep it private (it is git-ignored). Changing it logs everyone out.
-- The portal uses plain HTTP. That's fine on a trusted home or office network; don't expose it
-  to the internet without HTTPS and a reverse proxy.
+- The portal uses HTTPS (TLS 1.2+), sets secure cookies and security headers, and adds HSTS in
+  `letsencrypt` mode. It's still meant for your own network: don't forward its ports to the
+  internet without adding more protection.
+- `certs/local-ca.key` and `dns.env` are secrets (both git-ignored).
 - Containers run with `no-new-privileges`, and logs are capped at 30 MB per container.
 
 ## Stress Test
@@ -228,7 +284,14 @@ they can be pulled again.
 
 **Installer finished but the page doesn't load:**
 - `docker ps` should list `ollama` and `open-webui` as `healthy`; if not, check `docker logs open-webui`
-- From other devices, allow port 3000 in the host firewall
+- From other devices, allow ports 443, 80 and 3000 in the host firewall
+
+**Browser says the certificate is invalid:**
+- Install `certs/local-ca.crt` on that device (see HTTPS)
+- If you use a new IP or name, run the installer again to re-issue the certificate
+
+**Ports 80 or 443 already in use:**
+- Set `HTTP_PORT` / `HTTPS_PORT` in `.env` to free ports (e.g. `8080` / `8443`) and run the installer again
 
 **"required variable WEBUI_SECRET_KEY is missing":**
 - Your `.env` is from an older version. Run the installer once; it adds the missing settings.
