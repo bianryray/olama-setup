@@ -14,8 +14,10 @@ services:
             - driver: ${GPU_TYPE:-nvidia}
               count: all
               capabilities: [gpu]
+    # The official ollama/ollama image ships without curl/wget, so the
+    # healthcheck uses the ollama CLI (always present), which hits the local API.
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      test: ["CMD", "ollama", "list"]
       interval: 10s
       timeout: 5s
       retries: 5
