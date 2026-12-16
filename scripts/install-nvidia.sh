@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # Install NVIDIA Container Toolkit for Docker GPU support.
-# Only runs on Linux. WSL2 uses Windows-side NVIDIA drivers automatically.
+# Linux and WSL2 (in WSL the driver comes from Windows; only the toolkit is installed here).
 
 set -euo pipefail
+
+# apt mirrors are occasionally mid-sync; retry before giving up.
+apt_update() {
+    for attempt in 1 2 3; do
+        sudo apt-get update -qq && return 0
+        echo "apt-get update failed (attempt $attempt/3); retrying in 10s..."
+        sleep 10
+    done
+    return 1
+}
 
 GPU_TYPE="${1:-nvidia}"
 
@@ -11,24 +21,29 @@ if [[ "$GPU_TYPE" != "nvidia" ]]; then
     exit 0
 fi
 
-# Check if already installed
-if command -v nvidia-container-toolkit &>/dev/null || dpkg -l nvidia-container-toolkit &>/dev/null 2>&1; then
-    echo "NVIDIA Container Toolkit is already installed."
-    exit 0
+# In WSL2 the GPU driver comes from Windows; it must be visible before going on.
+if grep -qi microsoft /proc/version 2>/dev/null && ! nvidia-smi &>/dev/null; then
+    echo "WARNING: nvidia-smi not found in WSL2."
+    echo "Ensure NVIDIA drivers are installed on the Windows host."
+    echo "Download: https://www.nvidia.com/Download/index.aspx"
+    exit 1
 fi
 
-# WSL2: drivers pass through from Windows, no toolkit needed in WSL
-if grep -qi microsoft /proc/version 2>/dev/null; then
-    if nvidia-smi &>/dev/null; then
-        echo "WSL2 detected. NVIDIA drivers are passed through from Windows."
-        echo "No additional toolkit installation needed."
-        exit 0
-    else
-        echo "WARNING: nvidia-smi not found in WSL2."
-        echo "Ensure NVIDIA drivers are installed on the Windows host."
-        echo "Download: https://www.nvidia.com/Download/index.aspx"
-        exit 1
+configure_docker_runtime() {
+    # Registers the nvidia runtime with Docker; harmless to repeat.
+    if ! grep -q nvidia /etc/docker/daemon.json 2>/dev/null; then
+        sudo nvidia-ctk runtime configure --runtime=docker >/dev/null
+        if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+            sudo systemctl restart docker
+        fi
     fi
+}
+
+# Check if already installed
+if command -v nvidia-ctk &>/dev/null; then
+    echo "NVIDIA Container Toolkit is already installed."
+    configure_docker_runtime
+    exit 0
 fi
 
 # Linux: install NVIDIA Container Toolkit
@@ -41,11 +56,11 @@ fi
 echo "Installing NVIDIA Container Toolkit..."
 
 if command -v apt-get &>/dev/null; then
-    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --yes --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
     curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
         sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
         sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list > /dev/null
-    sudo apt-get update -qq
+    apt_update
     sudo apt-get install -y -qq nvidia-container-toolkit
 elif command -v dnf &>/dev/null; then
     curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | \
@@ -57,8 +72,6 @@ else
     exit 1
 fi
 
-# Configure Docker to use NVIDIA runtime
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl restart docker
+configure_docker_runtime
 
 echo "NVIDIA Container Toolkit installed and configured."
