@@ -34,6 +34,10 @@ configure_docker_runtime() {
     if ! grep -q nvidia /etc/docker/daemon.json 2>/dev/null; then
         sudo nvidia-ctk runtime configure --runtime=docker >/dev/null
         if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+            if ! systemctl cat docker.service &>/dev/null; then
+                echo "ERROR: Docker Engine isn't installed in this system (no docker.service)."
+                exit 1
+            fi
             sudo systemctl restart docker
         fi
     fi

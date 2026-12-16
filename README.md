@@ -34,7 +34,7 @@ doesn't touch any WSL distro you already use. The installer:
 3. Turns on WSL mirrored networking so other devices can reach the portal
 4. Creates `OllamaStack` (Ubuntu 24.04) and installs Docker + the NVIDIA toolkit in it
 5. Offers model sets sized for your GPU's memory (see [Models](#models)): press Enter for the
-   recommended one, pick another, or type your own list
+   recommended one, pick others (several at once, e.g. `1,3`), or type your own list
 6. Asks whether to **start automatically at boot** (for a server) or only when you run `start.cmd`
 7. Sets up HTTPS, opens the web ports to your network (Ollama's API port stays closed), and
    checks that the portal answers
@@ -120,7 +120,8 @@ setting with comments. After editing, apply with `start.cmd` or `docker compose 
 
 ## Models
 
-The installer offers four sets, sized for the detected GPU memory:
+The installer offers four sets, sized for the detected GPU memory. Pick one, combine several
+(`1,3` installs both), or type your own list of model names:
 
 | Set | Made by | Notes |
 |---|---|---|

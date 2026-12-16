@@ -221,11 +221,18 @@ if [[ -z "$CUSTOM_MODELS" ]] && ! grep -q '^MODELS=.' "$ENV_FILE"; then
         echo "  4) Non-Chinese uncensored"
         echo "       $SET_WESTERN_UNCENSORED"
         echo "  Models run locally either way: nothing is sent to the model's maker."
-        echo "  Or type your own comma-separated list (browse https://ollama.com/library)."
+        echo "  Combine sets with commas (e.g. 1,3), or type your own list of model"
+        echo "  names (browse https://ollama.com/library). More can be added later in the portal."
         read -r -p "  Choice [1]: " ANSWER || ANSWER=""
-        ANSWER="$(echo "$ANSWER" | tr -d ' ')"
-        if [[ -n "$ANSWER" ]]; then
-            CHOSEN="$(model_set "$ANSWER")" || CHOSEN="$ANSWER"
+        # Spaces and commas both separate entries: "1 3", "1,3" and "a, b" all work.
+        ANSWER="$(echo "$ANSWER" | tr ' ' ',' | tr -s ',' | sed -e 's/^,//' -e 's/,$//')"
+        if [[ "$ANSWER" =~ ^[1-4](,[1-4])*$ ]]; then
+            CHOSEN=""
+            for n in ${ANSWER//,/ }; do CHOSEN="$CHOSEN,$(model_set "$n")"; done
+            # Drop duplicates, keep order.
+            CHOSEN="$(tr ',' '\n' <<< "$CHOSEN" | awk 'NF && !seen[$0]++' | paste -sd, -)"
+        elif [[ -n "$ANSWER" ]]; then
+            CHOSEN="$ANSWER"
         fi
     fi
     env_set MODELS "$CHOSEN"
