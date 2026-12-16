@@ -24,32 +24,81 @@ Or just double-click `install.cmd` in Explorer. It asks for Administrator rights
 `install.ps1` with the execution policy bypassed for that run only. Windows blocks scripts by
 default, so a plain `.\install.ps1` fails with "running scripts is disabled on this system".
 
+The installer may stop partway on a fresh PC (to restart after installing WSL2, to let you
+create your Ubuntu user, or to set up Docker Desktop). Follow the message and run it again;
+it picks up where it left off.
+
+## Starting and Stopping
+
+The containers restart on their own whenever Docker is running. On Windows, turn on
+**Docker Desktop > Settings > General > Start Docker Desktop when you sign in** so the
+portal comes back after a reboot.
+
+| | Windows | Linux / macOS |
+|---|---|---|
+| Start | double-click `start.cmd` (starts Docker Desktop if needed) | `docker compose up -d` |
+| Stop | double-click `stop.cmd` | `docker compose stop` |
+| Status | `docker ps` | `docker ps` |
+| Logs | `docker logs open-webui` / `docker logs ollama` | same |
+
+Run these from the repo folder. Stopping keeps your models, accounts and chats.
+
+## Updating
+
+```bash
+git pull
+```
+
+Then run the installer again (`install.cmd` on Windows, `./install.sh` elsewhere). It keeps
+your `.env` and only adds new settings. Image versions are pinned in `.env`
+(`OLLAMA_VERSION`, `OPEN_WEBUI_VERSION`); change them and run `start.cmd` /
+`docker compose up -d` to upgrade when you choose. Back up first (see below), since Open WebUI
+upgrades its database and older versions can't read it afterwards.
+
+## First-Time Portal Setup
+
+1. Open `http://localhost:3000` on the host and sign up. **The first account becomes the admin**,
+   so do this before sharing the address.
+2. Other people sign up from their devices at `http://<host-ip>:3000` (find the IP with
+   `ipconfig` / `ip addr`). New accounts are **pending** until you approve them in
+   **Admin Panel > Users**.
+3. Optional: turn off sign-ups in **Admin Panel > Settings > General** and create accounts yourself.
+4. Optional: set a default model and create model presets (system prompts) under **Workspace**.
+
 ## What Gets Installed
 
 | Component | Purpose |
 |-----------|---------|
 | Docker | Container runtime (auto-installed if missing) |
-| NVIDIA Container Toolkit | GPU passthrough for Docker (NVIDIA only, auto-installed) |
+| NVIDIA Container Toolkit | GPU passthrough for Docker (Linux + NVIDIA only, auto-installed) |
 | Ollama | Local LLM inference server |
 | Open WebUI | Chat interface at `localhost:3000` |
 
 ## Requirements
 
-- **GPU (optional):** NVIDIA, AMD (ROCm), or Apple Silicon (Metal) — falls back to CPU
+- **GPU (optional):** NVIDIA (Linux or Windows) or AMD with ROCm (Linux). Otherwise CPU.
+  Docker on macOS can't use the Apple GPU, so on a Mac the native Ollama app is much faster.
 - **RAM:** 8GB+ recommended (16GB+ for 14B models)
 - **Docker:** Auto-installed by the script, or pre-install Docker Desktop on Windows
 
 ## Configuration
 
-Copy `.env.example` to `.env` to customize, or let `install.sh` generate it automatically.
+The installer creates `.env` and keeps your edits on later runs. See `.env.example` for every
+setting with comments. After editing, apply with `start.cmd` or `docker compose up -d`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GPU_TYPE` | `nvidia` | Auto-detected: `nvidia`, `amd`, `metal`, `cpu` |
-| `OLLAMA_PORT` | `11434` | Ollama API port |
-| `WEBUI_PORT` | `3000` | Open WebUI port |
-| `WEBUI_AUTH` | `true` | Enable WebUI authentication |
-| `MODELS` | `qwen3:14b,qwen2.5-coder:7b` | Comma-separated models to pull |
+| `GPU_TYPE`, `COMPOSE_FILE` | detected | Set by the installer from your hardware |
+| `OLLAMA_PORT` / `WEBUI_PORT` | `11434` / `3000` | Ports |
+| `OLLAMA_BIND` / `WEBUI_BIND` | `0.0.0.0` | `127.0.0.1` = this machine only |
+| `MODELS` | `qwen3:14b,qwen2.5-coder:7b` | Models pulled on install |
+| `OLLAMA_VERSION` / `OPEN_WEBUI_VERSION` | pinned | Image versions |
+| `OLLAMA_NUM_PARALLEL` | auto | Simultaneous requests per model (more = more VRAM) |
+| `OLLAMA_MAX_LOADED_MODELS` | auto | Models kept in memory at once |
+| `OLLAMA_KEEP_ALIVE` | `30m` | How long an idle model stays loaded |
+| `WEBUI_NAME` | `Local AI` | Portal name |
+| `WEBUI_SECRET_KEY` | generated | Session signing key; keeps logins across updates |
+| `ENABLE_SIGNUP` / `DEFAULT_USER_ROLE` | `true` / `pending` | First start only; then use Admin Panel |
 
 Add models after setup:
 
@@ -121,6 +170,43 @@ from crewai import LLM
 llm = LLM(model="ollama/qwen3:14b", base_url="http://localhost:11434")
 ```
 
+## Security
+
+- **Ollama's API (port 11434) has no login.** Anyone who can reach it can run and pull
+  models. Block it at your firewall, or set `OLLAMA_BIND=127.0.0.1` in `.env`, if only the
+  portal should be used from other devices. Apps on other devices can use Open WebUI's
+  OpenAI-compatible API with a per-user key instead (Open WebUI > Settings > Account > API Keys,
+  base URL `http://<host-ip>:3000/api`).
+- **Open WebUI (port 3000)** requires a login; new users wait for admin approval.
+- `.env` holds `WEBUI_SECRET_KEY`: keep it private (it is git-ignored). Changing it logs everyone out.
+- The portal uses plain HTTP. That's fine on a trusted home or office network; don't expose it
+  to the internet without HTTPS and a reverse proxy.
+- Containers run with `no-new-privileges`, and logs are capped at 30 MB per container.
+
+## Stress Test
+
+Measure how the server holds up with several people using it at once (Python 3, no extra packages):
+
+```bash
+python scripts/stress_test.py                          # first installed model, 1/2/4/8 users
+python scripts/stress_test.py --model qwen2.5-coder:7b --levels 1,4,8,16
+python scripts/stress_test.py --url http://<host-ip>:11434   # from another device
+```
+
+It prints latency, time to first token and tokens/second per level. Where the numbers jump,
+requests are queueing; raise `OLLAMA_NUM_PARALLEL` if you have spare VRAM.
+
+## Backup
+
+Accounts, chats and settings live in the `open_webui_data` Docker volume. To back it up:
+
+```bash
+docker run --rm -v olama-setup_open_webui_data:/data -v "$PWD":/backup alpine tar czf /backup/webui-backup.tgz -C /data .
+```
+
+(Run `docker volume ls` if the volume has a different prefix.) Models don't need backing up;
+they can be pulled again.
+
 ## Troubleshooting
 
 **"running scripts is disabled on this system" (Windows):**
@@ -139,6 +225,13 @@ llm = LLM(model="ollama/qwen3:14b", base_url="http://localhost:11434")
 
 **WSL2 memory usage:**
 - Create `%USERPROFILE%\.wslconfig` with `[wsl2]` and `memory=8GB` to limit
+
+**Installer finished but the page doesn't load:**
+- `docker ps` should list `ollama` and `open-webui` as `healthy`; if not, check `docker logs open-webui`
+- From other devices, allow port 3000 in the host firewall
+
+**"required variable WEBUI_SECRET_KEY is missing":**
+- Your `.env` is from an older version. Run the installer once; it adds the missing settings.
 
 **Model too large for VRAM:**
 - Use smaller quantized variants (e.g., `qwen3:8b` instead of `14b`)
