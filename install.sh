@@ -106,26 +106,31 @@ if [[ "$GPU_TYPE" == "nvidia" ]]; then
 fi
 RAM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 / 1024 ))
 H=huihui_ai
+CONTEXT=4096   # context window (tokens); raised per tier below
 if (( VRAM_GB >= 22 )); then    # RTX 3090 / 4090 (24 GB)
     WHY="${VRAM_GB} GB GPU"
+    CONTEXT=32768
     SET_QWEN="qwen3.8:27b,qwen3-coder:30b"
     SET_UNCENSORED="$H/qwen3.8-abliterated:27b,$H/qwen3-coder-abliterated:30b"
     SET_WESTERN="gemma4:31b,gpt-oss:20b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:31b,$H/gpt-oss-abliterated:20b"
 elif (( VRAM_GB >= 14 )); then  # 16 GB cards
     WHY="${VRAM_GB} GB GPU"
+    CONTEXT=16384
     SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
     SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
     SET_WESTERN="gemma4:12b,gpt-oss:20b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b,$H/gpt-oss-abliterated:20b"
 elif (( VRAM_GB >= 10 )); then  # RTX 3080 Ti / 4070 (12 GB)
     WHY="${VRAM_GB} GB GPU"
+    CONTEXT=16384
     SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
     SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
     SET_WESTERN="gemma4:12b"
     SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b"
 elif (( VRAM_GB >= 6 )); then   # RTX 3070 / 4060 (8 GB)
     WHY="${VRAM_GB} GB GPU"
+    CONTEXT=8192
     SET_QWEN="qwen3.5:9b,qwen2.5-coder:7b"
     SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:7b"
     SET_WESTERN="gemma4:e4b"
@@ -244,6 +249,9 @@ fi
 env_default OLLAMA_VERSION 0.40.22
 env_default OPEN_WEBUI_VERSION v0.14.0
 env_default OLLAMA_KEEP_ALIVE 30m
+env_default OLLAMA_CONTEXT_LENGTH "$CONTEXT"
+env_default OLLAMA_KV_CACHE_TYPE q8_0
+env_default ENABLE_API_KEYS true
 env_default OLLAMA_NUM_PARALLEL ""
 env_default OLLAMA_MAX_LOADED_MODELS ""
 env_default WEBUI_AUTH true

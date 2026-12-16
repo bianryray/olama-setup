@@ -22,6 +22,8 @@ services:
       - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-}
       - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-}
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-}
+      - OLLAMA_KV_CACHE_TYPE=${OLLAMA_KV_CACHE_TYPE:-q8_0}
     security_opt:
       - no-new-privileges:true
     logging: *logging
@@ -50,6 +52,7 @@ services:
       - WEBUI_NAME=${WEBUI_NAME:-Local AI}
       # These two only apply on first start; afterwards the Admin Panel setting wins.
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-true}
+      - ENABLE_API_KEYS=${ENABLE_API_KEYS:-true}
       - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
     security_opt:
       - no-new-privileges:true
