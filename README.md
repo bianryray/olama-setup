@@ -1,10 +1,11 @@
 # Ollama GPU Setup
 
-One-command installer that deploys Ollama + Open WebUI with automatic GPU detection and Docker setup.
+One-command installer that deploys Ollama + Open WebUI over HTTPS, with automatic GPU detection,
+model recommendations and Docker setup.
 
 ## Quick Start
 
-**Linux / macOS / WSL2:**
+**Linux / macOS:**
 
 ```bash
 git clone https://github.com/bianryray/olama-setup.git
@@ -12,7 +13,7 @@ cd olama-setup
 ./install.sh
 ```
 
-**Windows:**
+**Windows 11 (22H2 or newer):**
 
 ```powershell
 git clone https://github.com/bianryray/olama-setup.git
@@ -24,24 +25,36 @@ Or just double-click `install.cmd` in Explorer. It asks for Administrator rights
 `install.ps1` with the execution policy bypassed for that run only. Windows blocks scripts by
 default, so a plain `.\install.ps1` fails with "running scripts is disabled on this system".
 
-The installer may stop partway on a fresh PC (to restart after installing WSL2, to let you
-create your Ubuntu user, or to set up Docker Desktop). Follow the message and run it again;
-it picks up where it left off.
+On Windows everything runs inside a dedicated WSL environment called `OllamaStack`, with its
+own Docker Engine. Docker Desktop is **not** needed, there's no Ubuntu user to create, and it
+doesn't touch any WSL distro you already use. The installer:
+
+1. Installs WSL if missing (then asks you to restart once and run it again)
+2. Quits Docker Desktop if it's running (it would interfere; you can uninstall it)
+3. Turns on WSL mirrored networking so other devices can reach the portal
+4. Creates `OllamaStack` (Ubuntu 24.04) and installs Docker + the NVIDIA toolkit in it
+5. Recommends models for your GPU's memory: press Enter to accept or type your own
+6. Asks whether to **start automatically at boot** (for a server) or only when you run `start.cmd`
+7. Sets up HTTPS, opens the web ports to your network (Ollama's API port stays closed), and
+   checks that the portal answers
+
+It's safe to re-run at any time: it keeps your settings, models, accounts and chats.
 
 ## Starting and Stopping
 
-The containers restart on their own whenever Docker is running. On Windows, turn on
-**Docker Desktop > Settings > General > Start Docker Desktop when you sign in** so the
-portal comes back after a reboot.
-
 | | Windows | Linux / macOS |
 |---|---|---|
-| Start | double-click `start.cmd` (starts Docker Desktop if needed) | `docker compose up -d` |
-| Stop | double-click `stop.cmd` | `docker compose stop` |
-| Status | `docker ps` | `docker ps` |
-| Logs | `docker logs open-webui` / `docker logs ollama` | same |
+| Start | double-click `start.cmd` | `docker compose up -d` |
+| Shut down | double-click `shutdown.cmd` | `docker compose stop` |
+| Status | `wsl -d OllamaStack -u root -- docker ps` | `docker ps` |
+| Logs | `wsl -d OllamaStack -u root -- docker logs open-webui` | `docker logs open-webui` |
 
-Run these from the repo folder. Stopping keeps your models, accounts and chats.
+`shutdown.cmd` stops the containers and the whole `OllamaStack` environment, freeing all
+memory and GPU memory. Models, accounts and chats are kept.
+
+**Autostart:** with `AUTOSTART=true` in `.env`, a Windows scheduled task starts the stack at
+boot without anyone signing in, so the portal survives reboots and Windows updates. With
+`AUTOSTART=false` it only runs when you start it. Change the value and run `install.cmd` again.
 
 ## Updating
 
@@ -69,8 +82,9 @@ upgrades its database and older versions can't read it afterwards.
 
 | Component | Purpose |
 |-----------|---------|
-| Docker | Container runtime (auto-installed if missing) |
-| NVIDIA Container Toolkit | GPU passthrough for Docker (Linux + NVIDIA only, auto-installed) |
+| WSL environment `OllamaStack` | Windows only: Ubuntu 24.04 that runs the stack |
+| Docker Engine | Container runtime (auto-installed if missing) |
+| NVIDIA Container Toolkit | GPU passthrough for Docker (NVIDIA only, auto-installed) |
 | Ollama | Local LLM inference server |
 | Open WebUI | Chat interface at `https://localhost` |
 | Traefik | HTTPS in front of Open WebUI (self-signed or Let's Encrypt) |
@@ -80,7 +94,9 @@ upgrades its database and older versions can't read it afterwards.
 - **GPU (optional):** NVIDIA (Linux or Windows) or AMD with ROCm (Linux). Otherwise CPU.
   Docker on macOS can't use the Apple GPU, so on a Mac the native Ollama app is much faster.
 - **RAM:** 8GB+ recommended (16GB+ for 14B models)
-- **Docker:** Auto-installed by the script, or pre-install Docker Desktop on Windows
+- **Windows:** Windows 11 22H2 or newer (for WSL mirrored networking). Docker is installed
+  inside WSL automatically; Docker Desktop is not used.
+- **Linux / macOS:** Docker is auto-installed on Linux; on macOS install Docker Desktop.
 
 ## Configuration
 
@@ -260,6 +276,9 @@ Accounts, chats and settings live in the `open_webui_data` Docker volume. To bac
 docker run --rm -v olama-setup_open_webui_data:/data -v "$PWD":/backup alpine tar czf /backup/webui-backup.tgz -C /data .
 ```
 
+On Windows, run it inside the stack from the repo folder:
+`wsl -d OllamaStack -u root -- docker run --rm -v olama-setup_open_webui_data:/data -v "$PWD":/backup alpine tar czf /backup/webui-backup.tgz -C /data .`
+
 (Run `docker volume ls` if the volume has a different prefix.) Models don't need backing up;
 they can be pulled again.
 
@@ -277,14 +296,29 @@ they can be pulled again.
 
 **Docker permission denied:**
 - Linux: Run `sudo usermod -aG docker $USER` then log out/in
-- WSL2: Ensure Docker Desktop has WSL integration enabled
+- Windows: run Docker commands inside the stack: `wsl -d OllamaStack -u root -- docker ...`
 
-**WSL2 memory usage:**
-- Create `%USERPROFILE%\.wslconfig` with `[wsl2]` and `memory=8GB` to limit
+**WSL memory usage:**
+- Add `memory=8GB` under `[wsl2]` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown`
+- Or run `shutdown.cmd` when you're not using it
+
+**Other devices can't connect (Windows):**
+- The installer prints which LAN addresses answered. If none did, set your network to
+  **Private** (Settings > Network) and check the "Ollama portal" Hyper-V firewall rule exists:
+  `Get-NetFirewallHyperVRule -Name OllamaStack-Web`
+- Docker Desktop must not be running alongside it
+
+**Autostart didn't work after a reboot:**
+- The installer tests the boot task. If Windows wouldn't run it without a signed-in user,
+  it switches to starting at sign-in and says so. Check with `Get-ScheduledTask OllamaStack`.
+
+**Apps using `localhost:11434` are slow to connect (Windows):**
+- The installer forwards IPv6 `localhost` to the stack; if it reported a problem, use
+  `127.0.0.1` instead of `localhost` in the app's settings
 
 **Installer finished but the page doesn't load:**
-- `docker ps` should list `ollama` and `open-webui` as `healthy`; if not, check `docker logs open-webui`
-- From other devices, allow ports 443, 80 and 3000 in the host firewall
+- `docker ps` (Windows: `wsl -d OllamaStack -u root -- docker ps`) should list `ollama`,
+  `open-webui` and `traefik` as `healthy`; if not, check `docker logs open-webui`
 
 **Browser says the certificate is invalid:**
 - Install `certs/local-ca.crt` on that device (see HTTPS)
@@ -295,7 +329,7 @@ they can be pulled again.
   reserves for Hyper-V/WSL). If one is taken, it switches to the next free one, saves it in
   `.env` and prints it, e.g. `HTTPS_PORT: port 443 is in use ... using 8443 instead`. Use the
   address shown at the end of the install. If Ollama's own Windows app is installed, it
-  holds 11434, so the Docker Ollama moves to 11435.
+  holds 11434, so the stack's Ollama moves to 11435.
 - To choose ports yourself, set them in `.env` and run the installer again.
 
 **"required variable WEBUI_SECRET_KEY is missing":**
@@ -306,6 +340,21 @@ they can be pulled again.
 - Run `./install.sh --cpu-only` to use system RAM instead
 
 ## Uninstall
+
+**Windows** (Administrator PowerShell, from the repo folder):
+
+```powershell
+.\shutdown.cmd
+wsl --unregister OllamaStack          # deletes the environment, models, accounts and chats
+Unregister-ScheduledTask OllamaStack -Confirm:$false -ErrorAction SilentlyContinue
+Remove-NetFirewallHyperVRule -Name OllamaStack-Web -ErrorAction SilentlyContinue
+netsh interface portproxy reset        # only if you have no other port forwards of your own
+```
+
+Optionally remove `networkingMode=mirrored` from `%USERPROFILE%\.wslconfig` and the
+"Ollama Portal Local CA" from Trusted Root Certification Authorities (`certmgr.msc`).
+
+**Linux / macOS:**
 
 ```bash
 docker compose down -v
