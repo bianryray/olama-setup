@@ -4,3 +4,4 @@
 .env.example text eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+dns.env.example text eol=lf
