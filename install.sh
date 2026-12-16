@@ -15,6 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- Defaults ---
 FORCE_CPU=false
 CUSTOM_MODELS=""
+MODEL_SET=""
 CUSTOM_PORT=""
 CUSTOM_WEBUI_PORT=""
 
@@ -23,6 +24,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --cpu-only)    FORCE_CPU=true; shift ;;
         --models)      CUSTOM_MODELS="$2"; shift 2 ;;
+        --model-set)   MODEL_SET="$2"; shift 2 ;;
         --port)        CUSTOM_PORT="$2"; shift 2 ;;
         --webui-port)  CUSTOM_WEBUI_PORT="$2"; shift 2 ;;
         -h|--help)
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --cpu-only          Force CPU-only mode (no GPU)"
             echo "  --models \"m1,m2\"    Comma-separated models to pull"
+            echo "  --model-set NAME    qwen | uncensored | western | western-uncensored"
             echo "  --port PORT         Ollama API port (default: 11434)"
             echo "  --webui-port PORT   Open WebUI port (default: 3000)"
             echo "  -h, --help          Show this help"
@@ -89,21 +92,71 @@ fi
 echo ""
 
 # --- Step 2b: Recommend models for this hardware ---
-# Sizes are the default 4-bit downloads; one model is loaded at a time, so each
-# has to fit in VRAM on its own (with room left for the context).
+# Four sets per hardware tier (checked against ollama.com in Dec 2026, Ollama
+# 0.40.22). Sizes are the default 4-bit downloads; one model is loaded at a
+# time, so each has to fit in VRAM on its own (with room left for the context).
+#   qwen                Alibaba's Qwen: the strongest for coding at each size
+#   uncensored          community "abliterated" Qwen builds (huihui_ai), refusals removed
+#   western             Google Gemma 4 / OpenAI gpt-oss
+#   western-uncensored  abliterated Gemma 4 / gpt-oss (huihui_ai)
 VRAM_GB=0
 if [[ "$GPU_TYPE" == "nvidia" ]]; then
     VRAM_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc '0-9')"
     VRAM_GB=$(( ${VRAM_MB:-0} / 1024 ))
 fi
 RAM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 / 1024 ))
-if   (( VRAM_GB >= 22 )); then RECOMMENDED="qwen3:32b,qwen2.5-coder:14b"; WHY="${VRAM_GB} GB GPU"
-elif (( VRAM_GB >= 14 )); then RECOMMENDED="qwen3:14b,qwen2.5-coder:14b"; WHY="${VRAM_GB} GB GPU"
-elif (( VRAM_GB >= 10 )); then RECOMMENDED="qwen3:14b,qwen2.5-coder:7b";  WHY="${VRAM_GB} GB GPU"
-elif (( VRAM_GB >= 6 ));  then RECOMMENDED="qwen3:8b,qwen2.5-coder:7b";   WHY="${VRAM_GB} GB GPU"
-elif (( VRAM_GB >= 4 ));  then RECOMMENDED="qwen3:4b,qwen2.5-coder:3b";   WHY="${VRAM_GB} GB GPU"
-elif (( RAM_GB >= 16 ));  then RECOMMENDED="qwen3:4b,qwen2.5-coder:3b";   WHY="no GPU, ${RAM_GB} GB RAM"
-else                           RECOMMENDED="qwen3:1.7b,qwen2.5-coder:1.5b"; WHY="no GPU, ${RAM_GB} GB RAM"
+H=huihui_ai
+if (( VRAM_GB >= 22 )); then    # RTX 3090 / 4090 (24 GB)
+    WHY="${VRAM_GB} GB GPU"
+    SET_QWEN="qwen3.8:27b,qwen3-coder:30b"
+    SET_UNCENSORED="$H/qwen3.8-abliterated:27b,$H/qwen3-coder-abliterated:30b"
+    SET_WESTERN="gemma4:31b,gpt-oss:20b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:31b,$H/gpt-oss-abliterated:20b"
+elif (( VRAM_GB >= 14 )); then  # 16 GB cards
+    WHY="${VRAM_GB} GB GPU"
+    SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
+    SET_WESTERN="gemma4:12b,gpt-oss:20b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b,$H/gpt-oss-abliterated:20b"
+elif (( VRAM_GB >= 10 )); then  # RTX 3080 Ti / 4070 (12 GB)
+    WHY="${VRAM_GB} GB GPU"
+    SET_QWEN="qwen3.5:9b,qwen2.5-coder:14b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:14b"
+    SET_WESTERN="gemma4:12b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b"
+elif (( VRAM_GB >= 6 )); then   # RTX 3070 / 4060 (8 GB)
+    WHY="${VRAM_GB} GB GPU"
+    SET_QWEN="qwen3.5:9b,qwen2.5-coder:7b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:9b,$H/qwen2.5-coder-abliterate:7b"
+    SET_WESTERN="gemma4:e4b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:12b"
+elif (( VRAM_GB >= 4 || RAM_GB >= 16 )); then
+    if (( VRAM_GB >= 4 )); then WHY="${VRAM_GB} GB GPU"; else WHY="no GPU, ${RAM_GB} GB RAM"; fi
+    SET_QWEN="qwen3.5:4b,qwen2.5-coder:3b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:4B,$H/qwen2.5-coder-abliterate:3b"
+    SET_WESTERN="gemma4:e2b"
+    SET_WESTERN_UNCENSORED="$H/gemma-4-abliterated:e2b"
+else
+    WHY="no GPU, ${RAM_GB} GB RAM"
+    SET_QWEN="qwen3.5:2b,qwen2.5-coder:1.5b"
+    SET_UNCENSORED="$H/qwen3.5-abliterated:2B,$H/qwen2.5-coder-abliterate:1.5b"
+    SET_WESTERN="gemma3:1b"
+    SET_WESTERN_UNCENSORED="$H/gemma3-abliterated:1b"
+fi
+model_set() {
+    case "$1" in
+        1|qwen)                 echo "$SET_QWEN" ;;
+        2|uncensored)           echo "$SET_UNCENSORED" ;;
+        3|western)              echo "$SET_WESTERN" ;;
+        4|western-uncensored)   echo "$SET_WESTERN_UNCENSORED" ;;
+        *) return 1 ;;
+    esac
+}
+RECOMMENDED="$SET_QWEN"
+if [[ -n "$MODEL_SET" ]]; then
+    if ! CUSTOM_MODELS="$(model_set "$MODEL_SET")"; then
+        echo "ERROR: --model-set must be qwen, uncensored, western or western-uncensored"; exit 1
+    fi
 fi
 echo "[Models] Recommended for this machine ($WHY): $RECOMMENDED"
 echo ""
@@ -158,11 +211,22 @@ if [[ -z "$CUSTOM_MODELS" ]] && ! grep -q '^MODELS=.' "$ENV_FILE"; then
     CHOSEN="$RECOMMENDED"
     if [[ -t 0 ]]; then
         echo ""
-        echo "[Models] Recommended: $RECOMMENDED"
-        echo "         Browse others at https://ollama.com/library"
-        read -r -p "         Press Enter to use these, or type your own comma-separated list: " ANSWER || ANSWER=""
+        echo "[Models] Pick a set for this machine ($WHY):"
+        echo "  1) Qwen - best for coding (Alibaba, China)  [recommended]"
+        echo "       $SET_QWEN"
+        echo "  2) Qwen uncensored - community 'abliterated' builds, refusals removed"
+        echo "       $SET_UNCENSORED"
+        echo "  3) Non-Chinese - Google Gemma / OpenAI gpt-oss"
+        echo "       $SET_WESTERN"
+        echo "  4) Non-Chinese uncensored"
+        echo "       $SET_WESTERN_UNCENSORED"
+        echo "  Models run locally either way: nothing is sent to the model's maker."
+        echo "  Or type your own comma-separated list (browse https://ollama.com/library)."
+        read -r -p "  Choice [1]: " ANSWER || ANSWER=""
         ANSWER="$(echo "$ANSWER" | tr -d ' ')"
-        [[ -n "$ANSWER" ]] && CHOSEN="$ANSWER"
+        if [[ -n "$ANSWER" ]]; then
+            CHOSEN="$(model_set "$ANSWER")" || CHOSEN="$ANSWER"
+        fi
     fi
     env_set MODELS "$CHOSEN"
     echo "[Models] Using: $CHOSEN (change MODELS in .env and re-run the installer to add more)"

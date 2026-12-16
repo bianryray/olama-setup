@@ -33,7 +33,8 @@ doesn't touch any WSL distro you already use. The installer:
 2. Quits Docker Desktop if it's running (it would interfere; you can uninstall it)
 3. Turns on WSL mirrored networking so other devices can reach the portal
 4. Creates `OllamaStack` (Ubuntu 24.04) and installs Docker + the NVIDIA toolkit in it
-5. Recommends models for your GPU's memory: press Enter to accept or type your own
+5. Offers model sets sized for your GPU's memory (see [Models](#models)): press Enter for the
+   recommended one, pick another, or type your own list
 6. Asks whether to **start automatically at boot** (for a server) or only when you run `start.cmd`
 7. Sets up HTTPS, opens the web ports to your network (Ollama's API port stays closed), and
    checks that the portal answers
@@ -108,7 +109,7 @@ setting with comments. After editing, apply with `start.cmd` or `docker compose 
 | `GPU_TYPE`, `COMPOSE_FILE` | detected | Set by the installer from your hardware |
 | `OLLAMA_PORT` / `WEBUI_PORT` | `11434` / `3000` | Ports |
 | `OLLAMA_BIND` / `WEBUI_BIND` | `0.0.0.0` | `127.0.0.1` = this machine only |
-| `MODELS` | `qwen3:14b,qwen2.5-coder:7b` | Models pulled on install |
+| `MODELS` | chosen at install | Models pulled on install |
 | `OLLAMA_VERSION` / `OPEN_WEBUI_VERSION` | pinned | Image versions |
 | `OLLAMA_NUM_PARALLEL` | auto | Simultaneous requests per model (more = more VRAM) |
 | `OLLAMA_MAX_LOADED_MODELS` | auto | Models kept in memory at once |
@@ -117,11 +118,51 @@ setting with comments. After editing, apply with `start.cmd` or `docker compose 
 | `WEBUI_SECRET_KEY` | generated | Session signing key; keeps logins across updates |
 | `ENABLE_SIGNUP` / `DEFAULT_USER_ROLE` | `true` / `pending` | First start only; then use Admin Panel |
 
-Add models after setup:
+## Models
+
+The installer offers four sets, sized for the detected GPU memory:
+
+| Set | Made by | Notes |
+|---|---|---|
+| 1. Qwen (recommended) | Alibaba (China) | Strongest for coding at each size |
+| 2. Qwen uncensored | community (`huihui_ai`) | "Abliterated" Qwen: refusals removed |
+| 3. Non-Chinese | Google (Gemma 4), OpenAI (gpt-oss) | |
+| 4. Non-Chinese uncensored | community (`huihui_ai`) | Abliterated Gemma 4 / gpt-oss |
+
+What each set installs:
+
+| GPU memory | Qwen | Non-Chinese |
+|---|---|---|
+| 24 GB (3090/4090) | `qwen3.8:27b`, `qwen3-coder:30b` | `gemma4:31b`, `gpt-oss:20b` |
+| 16 GB | `qwen3.5:9b`, `qwen2.5-coder:14b` | `gemma4:12b`, `gpt-oss:20b` |
+| 12 GB (3080 Ti) | `qwen3.5:9b`, `qwen2.5-coder:14b` | `gemma4:12b` |
+| 8 GB (3070) | `qwen3.5:9b`, `qwen2.5-coder:7b` | `gemma4:e4b` |
+| 4 GB / CPU | `qwen3.5:4b`, `qwen2.5-coder:3b` | `gemma4:e2b` |
+
+The uncensored sets are the same models from `huihui_ai` (e.g.
+`huihui_ai/qwen3.8-abliterated:27b`).
+
+- **Privacy:** every model runs on this machine. Prompts and chats are never sent to the
+  model's maker, whatever its origin.
+- **Chinese models** follow Chinese censorship on political topics; for coding this rarely
+  matters. Some organizations ban them by policy regardless; use set 3 or 4 there.
+- **Uncensored models** are community builds, not checked by Ollama or the model's maker.
+  Removing refusals costs a little quality, and they will answer anything, so think about
+  who gets access to them (Admin Panel > Settings > Models can limit a model to some users).
+
+Users pick a model per chat from the dropdown at the top; Ollama loads it on first use and
+unloads it after `OLLAMA_KEEP_ALIVE`. Installed models cost only disk space (3-20 GB each).
+
+Add a model after setup from **Admin Panel > Settings > Models**, or:
 
 ```bash
-docker exec ollama ollama pull llama3.1:8b
+docker exec ollama ollama pull gemma4:12b                                  # Linux / macOS
+wsl -d OllamaStack -u root -- docker exec ollama ollama pull gemma4:12b    # Windows
 ```
+
+To get the set menu again, delete the `MODELS=` line from `.env` and run the installer again
+(on Linux/macOS you can also pass `--model-set uncensored`). Models already downloaded stay
+until you delete them in the Admin Panel.
 
 ## CLI Options
 
@@ -130,6 +171,7 @@ docker exec ollama ollama pull llama3.1:8b
 
   --cpu-only          Force CPU-only mode (no GPU)
   --models "m1,m2"    Comma-separated models to pull
+  --model-set NAME    qwen | uncensored | western | western-uncensored
   --port PORT         Ollama API port (default: 11434)
   --webui-port PORT   Open WebUI port (default: 3000)
   -h, --help          Show help
@@ -141,7 +183,7 @@ docker exec ollama ollama pull llama3.1:8b
 
 ```bash
 curl http://localhost:11434/api/generate -d '{
-  "model": "qwen3:14b",
+  "model": "qwen3.5:9b",
   "prompt": "Hello"
 }'
 ```
@@ -152,7 +194,7 @@ curl http://localhost:11434/api/generate -d '{
 import requests
 
 response = requests.post("http://localhost:11434/api/generate", json={
-    "model": "qwen3:14b",
+    "model": "qwen3.5:9b",
     "prompt": "Hello",
     "stream": False
 })
@@ -168,7 +210,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:11434/v1", api_key="unused")
 response = client.chat.completions.create(
-    model="qwen3:14b",
+    model="qwen3.5:9b",
     messages=[{"role": "user", "content": "Hello"}]
 )
 ```
@@ -177,14 +219,14 @@ response = client.chat.completions.create(
 
 ```python
 from langchain_community.llms import Ollama
-llm = Ollama(model="qwen3:14b", base_url="http://localhost:11434")
+llm = Ollama(model="qwen3.5:9b", base_url="http://localhost:11434")
 ```
 
 **CrewAI:**
 
 ```python
 from crewai import LLM
-llm = LLM(model="ollama/qwen3:14b", base_url="http://localhost:11434")
+llm = LLM(model="ollama/qwen3.5:9b", base_url="http://localhost:11434")
 ```
 
 ## HTTPS
@@ -336,7 +378,7 @@ they can be pulled again.
 - Your `.env` is from an older version. Run the installer once; it adds the missing settings.
 
 **Model too large for VRAM:**
-- Use smaller quantized variants (e.g., `qwen3:8b` instead of `14b`)
+- Use smaller quantized variants (e.g., `qwen3.5:4b` instead of `9b`)
 - Run `./install.sh --cpu-only` to use system RAM instead
 
 ## Uninstall
