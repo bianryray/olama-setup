@@ -105,7 +105,7 @@ def run_level(args, concurrency):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default="http://localhost:11434", help="Ollama base URL")
+    ap.add_argument("--url", default="http://127.0.0.1:11434", help="Ollama base URL")
     ap.add_argument("--model", help="model to test (default: first installed model)")
     ap.add_argument("--levels", default="1,2,4,8", help="comma-separated concurrency levels")
     ap.add_argument("--requests", type=int, default=8, help="requests per level (at least the level)")
