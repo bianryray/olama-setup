@@ -114,6 +114,9 @@ setting with comments. After editing, apply with `start.cmd` or `docker compose 
 | `OLLAMA_NUM_PARALLEL` | auto | Simultaneous requests per model (more = more VRAM) |
 | `OLLAMA_MAX_LOADED_MODELS` | auto | Models kept in memory at once |
 | `OLLAMA_KEEP_ALIVE` | `30m` | How long an idle model stays loaded |
+| `OLLAMA_CONTEXT_LENGTH` | sized to GPU | Context window in tokens (see [Context window](#context-window)) |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Context cache precision (`f16` = more memory) |
+| `ENABLE_API_KEYS` | `true` | Per-user API keys for apps (first start only; then Admin Panel) |
 | `WEBUI_NAME` | `Local AI` | Portal name |
 | `WEBUI_SECRET_KEY` | generated | Session signing key; keeps logins across updates |
 | `ENABLE_SIGNUP` / `DEFAULT_USER_ROLE` | `true` / `pending` | First start only; then use Admin Panel |
@@ -178,57 +181,103 @@ until you delete them in the Admin Panel.
   -h, --help          Show help
 ```
 
-## Agent Integration
+## Using It From Other Apps
 
-**curl:**
+Apps and agents choose the model: every request names one (e.g. `qwen3-coder:30b`), and Ollama
+loads it. The server never picks for them. Most coding tools read the list of installed models
+from the server and offer it in a dropdown; the name must match an installed model exactly.
+
+### From another device (through the portal, with an API key)
+
+Ollama's own port has no login and is closed to the network, so other devices use Open WebUI's
+OpenAI-compatible API, which needs a per-user key and uses HTTPS.
+
+1. **Get a key.** In the portal: profile icon (bottom left) > **Settings** > **Account**
+   (called **Profile** in newer versions) > **API keys** > **Create new secret key**. Copy it
+   then; it is shown only once. API keys are on by default for the admin (`ENABLE_API_KEYS` in
+   `.env`); to let other users create keys, grant the **API Keys** permission in
+   **Admin Panel > Users > Groups**.
+2. **Trust the certificate** on that device: install `certs/local-ca.crt` (see [HTTPS](#https)).
+   Python and Node tools often ignore the system's certificates; point them at the file:
+   `SSL_CERT_FILE=/path/to/local-ca.crt` (Python) or `NODE_EXTRA_CA_CERTS=/path/to/local-ca.crt`
+   (Node, e.g. VS Code extensions: set it before starting VS Code).
+3. **Configure the app** as an "OpenAI-compatible" provider:
+
+| Setting | Value |
+|---|---|
+| Base URL | `https://<server-ip>/api` (add `:<HTTPS_PORT>` if it isn't 443) |
+| API key | the `sk-...` key from step 1 |
+| Model | an installed model, e.g. `qwen3-coder:30b` |
+
+Check it from the other device:
 
 ```bash
-curl http://localhost:11434/api/generate -d '{
-  "model": "qwen3.5:9b",
-  "prompt": "Hello"
-}'
+curl --cacert local-ca.crt -H "Authorization: Bearer sk-..." https://<server-ip>/api/models
 ```
 
-**Python (requests):**
+**Python (OpenAI SDK):**
 
 ```python
-import requests
+from openai import OpenAI   # run with SSL_CERT_FILE=/path/to/local-ca.crt
 
-response = requests.post("http://localhost:11434/api/generate", json={
-    "model": "qwen3.5:9b",
-    "prompt": "Hello",
-    "stream": False
-})
-print(response.json()["response"])
+client = OpenAI(base_url="https://192.168.1.50/api", api_key="sk-...")
+reply = client.chat.completions.create(
+    model="qwen3-coder:30b",
+    messages=[{"role": "user", "content": "Write a Python function that reverses a string."}],
+)
+print(reply.choices[0].message.content)
 ```
 
-**OpenAI-compatible endpoint:**
+**Continue** (VS Code / JetBrains), in `config.yaml`:
 
-Any OpenAI SDK client works by changing the base URL:
+```yaml
+models:
+  - name: Local coder
+    provider: openai
+    model: qwen3-coder:30b
+    apiBase: https://192.168.1.50/api
+    apiKey: sk-...
+```
+
+**Cline / Roo Code:** API Provider **OpenAI Compatible**, then the base URL, key and model ID
+from the table above.
+
+**Aider:**
+
+```bash
+export SSL_CERT_FILE=/path/to/local-ca.crt
+aider --openai-api-base https://192.168.1.50/api --openai-api-key sk-... --model openai/qwen3-coder:30b
+```
+
+Requests through the portal count as that user: the model permissions set in the Admin Panel
+apply, and the user's own model presets (Workspace > Models) can be used by name.
+
+### Context window
+
+The context window is how much text (code, files, chat history) the model sees at once. Agents
+and coding tools need more than chat. The installer sets `OLLAMA_CONTEXT_LENGTH` from the GPU's
+memory (8K for 8 GB, 16K for 12-16 GB, 32K for 24 GB+; Ollama's default is 4K) and stores
+the cache at 8-bit (`OLLAMA_KV_CACHE_TYPE=q8_0`), which halves its memory with little loss.
+Raise it in `.env` and run `start.cmd` / `docker compose up -d` to apply. If a model then no
+longer fits in GPU memory, Ollama moves part of it to the CPU and answers get much slower:
+`docker exec ollama ollama ps` shows the split (`100% GPU` is what you want).
+
+### On the server itself
+
+Apps running on the server can use Ollama directly, without a key:
+
+```bash
+curl http://localhost:11434/api/generate -d '{"model": "qwen3.5:9b", "prompt": "Hello"}'
+```
 
 ```python
 from openai import OpenAI
-
 client = OpenAI(base_url="http://localhost:11434/v1", api_key="unused")
-response = client.chat.completions.create(
-    model="qwen3.5:9b",
-    messages=[{"role": "user", "content": "Hello"}]
-)
 ```
 
-**LangChain:**
-
-```python
-from langchain_community.llms import Ollama
-llm = Ollama(model="qwen3.5:9b", base_url="http://localhost:11434")
-```
-
-**CrewAI:**
-
-```python
-from crewai import LLM
-llm = LLM(model="ollama/qwen3.5:9b", base_url="http://localhost:11434")
-```
+LangChain: `ChatOllama(model="qwen3.5:9b", base_url="http://localhost:11434")`.
+CrewAI: `LLM(model="ollama/qwen3.5:9b", base_url="http://localhost:11434")`.
+On Windows, the server's own apps can use `http://localhost:11434` too.
 
 ## HTTPS
 
@@ -288,8 +337,8 @@ Plain HTTP on `WEBUI_PORT`, as before.
 - **Ollama's API (port 11434) has no login.** Anyone who can reach it can run and pull
   models. Block it at your firewall, or set `OLLAMA_BIND=127.0.0.1` in `.env`, if only the
   portal should be used from other devices. Apps on other devices can use Open WebUI's
-  OpenAI-compatible API with a per-user key instead (Open WebUI > Settings > Account > API Keys,
-  base URL `https://<host-ip>/api`).
+  OpenAI-compatible API with a per-user key instead (see
+  [Using It From Other Apps](#using-it-from-other-apps)).
 - **Open WebUI (port 3000)** requires a login; new users wait for admin approval.
 - `.env` holds `WEBUI_SECRET_KEY`: keep it private (it is git-ignored). Changing it logs everyone out.
 - The portal uses HTTPS (TLS 1.2+), sets secure cookies and security headers, and adds HSTS in
@@ -313,17 +362,26 @@ requests are queueing; raise `OLLAMA_NUM_PARALLEL` if you have spare VRAM.
 
 ## Backup
 
-Accounts, chats and settings live in the `open_webui_data` Docker volume. To back it up:
+Accounts, chats, settings and uploads live in the `open_webui_data` Docker volume. Back them
+up with:
 
 ```bash
-docker run --rm -v olama-setup_open_webui_data:/data -v "$PWD":/backup alpine tar czf /backup/webui-backup.tgz -C /data .
+scripts/backup.sh                                                   # Linux / macOS
+wsl -d OllamaStack -u root --cd "%CD%" -- bash scripts/backup.sh     # Windows (cmd, repo folder)
 ```
 
-On Windows, run it inside the stack from the repo folder:
-`wsl -d OllamaStack -u root -- docker run --rm -v olama-setup_open_webui_data:/data -v "$PWD":/backup alpine tar czf /backup/webui-backup.tgz -C /data .`
+It writes `webui-backup-<date>.tgz` in the repo folder (usually a few MB). Models aren't
+included; they can be downloaded again. `uninstall.cmd` offers to run it first.
 
-(Run `docker volume ls` if the volume has a different prefix.) Models don't need backing up;
-they can be pulled again.
+To restore, stop Open WebUI and unpack the file into the volume (on Windows, run these inside
+`wsl -d OllamaStack -u root`, from the repo folder):
+
+```bash
+docker compose stop open-webui
+VOL=$(docker volume ls -q --filter label=com.docker.compose.volume=open_webui_data)
+docker run --rm -v "$VOL":/data -v "$PWD":/backup alpine sh -c 'rm -rf /data/* && tar xzf /backup/webui-backup-<date>.tgz -C /data'
+docker compose start open-webui
+```
 
 ## Troubleshooting
 
@@ -384,23 +442,24 @@ they can be pulled again.
 
 ## Uninstall
 
-**Windows** (Administrator PowerShell, from the repo folder):
+**Windows:** double-click `uninstall.cmd`. It asks you to type `uninstall`, offers to back up
+accounts and chats first, then removes:
 
-```powershell
-.\shutdown.cmd
-wsl --unregister OllamaStack          # deletes the environment, models, accounts and chats
-Unregister-ScheduledTask OllamaStack -Confirm:$false -ErrorAction SilentlyContinue
-Remove-NetFirewallHyperVRule -Name OllamaStack-Web -ErrorAction SilentlyContinue
-netsh interface portproxy reset        # only if you have no other port forwards of your own
-```
+- the `OllamaStack` WSL environment, with Docker, all models, accounts and chats
+- the autostart task, the firewall rule and the localhost forwards
+- the local CA from the PC's trusted certificates
+- the WSL networking settings it added to `%USERPROFILE%\.wslconfig` (your original
+  settings are put back)
+- `.env` and `certs\` in the repo folder
+- WSL itself, only if this setup installed it and no other WSL distro uses it (it asks)
 
-Optionally remove `networkingMode=mirrored` from `%USERPROFILE%\.wslconfig` and the
-"Ollama Portal Local CA" from Trusted Root Certification Authorities (`certmgr.msc`).
+Docker Desktop and your other WSL distros are not touched. Each step is reported; if one
+fails, fix it and run `uninstall.cmd` again (it skips what's already gone). Afterwards you can
+delete the repo folder, or run `install.cmd` to start fresh.
 
-**Linux / macOS:**
+**Linux / macOS:** `./uninstall.sh` removes the containers, images and volumes (models,
+accounts, chats) and the generated `.env` / `certs/`. Docker and the NVIDIA toolkit stay
+installed.
 
-```bash
-docker compose down -v
-```
-
-This stops all containers and removes stored data (models, WebUI settings).
+On other devices, remove "Ollama Portal Local CA" from their trusted certificates if you
+installed it there.

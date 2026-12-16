@@ -15,6 +15,7 @@ $env:WSL_UTF8 = "1"   # make wsl.exe print UTF-8 so its output can be parsed
 $Distro     = "OllamaStack"
 $DistroImg  = "Ubuntu-24.04"
 $DistroDir  = Join-Path $env:LOCALAPPDATA "OllamaStack"
+$StateDir   = Join-Path $env:LOCALAPPDATA "OllamaStack-setup"   # what we changed, for uninstall.cmd
 $TaskName   = "OllamaStack"
 $WslVmId    = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}"   # Hyper-V firewall ID for WSL
 $scriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -102,6 +103,8 @@ if ($build -lt 22621) {
 Write-Step "[WSL] Checking WSL..."
 if (-not (Get-Command wsl -ErrorAction SilentlyContinue) -or (Invoke-Quiet { wsl --status }) -ne 0) {
     Write-Step "[WSL] Installing WSL..."
+    New-Item -ItemType Directory -Force $StateDir | Out-Null
+    Set-Content (Join-Path $StateDir "wsl-installed") "WSL was installed by olama-setup" -Encoding ascii
     wsl --install --no-distribution
     Write-Host ""
     Write-Fail "WSL has been installed. RESTART your computer, then run install.cmd again."
@@ -133,6 +136,12 @@ if ($dd) {
 # --- Step 4: Mirrored networking, so other devices can reach the portal ---
 Write-Step "[Network] Configuring WSL networking..."
 $wslConfig = Join-Path $env:USERPROFILE ".wslconfig"
+# Remember the original once, so uninstall.cmd can put it back.
+New-Item -ItemType Directory -Force $StateDir | Out-Null
+$before = Join-Path $StateDir "wslconfig.before"; $absent = Join-Path $StateDir "wslconfig.absent"
+if (-not (Test-Path $before) -and -not (Test-Path $absent)) {
+    if (Test-Path $wslConfig) { Copy-Item $wslConfig $before } else { Set-Content $absent "" -Encoding ascii }
+}
 $changed  = Set-IniValue $wslConfig "wsl2" "networkingMode" "mirrored"
 $changed  = (Set-IniValue $wslConfig "experimental" "hostAddressLoopback" "true") -or $changed
 if ($changed) {
