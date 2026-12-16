@@ -1,7 +1,0 @@
-# CPU-only override. Used automatically when no GPU is detected.
-# Usage: docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
-services:
-  ollama:
-    deploy:
-      resources:
-        reservations: {}

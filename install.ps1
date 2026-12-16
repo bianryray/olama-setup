@@ -1,9 +1,26 @@
 # Ollama GPU Setup - Windows Installer
 # Ensures WSL2 + Docker Desktop are available, then delegates to install.sh.
+# Run it through install.cmd (double-click), which handles admin rights and execution policy.
 
 #Requires -RunAsAdministrator
 
 $ErrorActionPreference = "Stop"
+# Make wsl.exe print UTF-8 instead of UTF-16 so its output can be parsed.
+$env:WSL_UTF8 = "1"
+
+function Write-Step($msg)  { Write-Host $msg -ForegroundColor Yellow }
+function Write-Ok($msg)    { Write-Host $msg -ForegroundColor Green }
+function Write-Fail($msg)  { Write-Host $msg -ForegroundColor Red }
+
+# Run a native command and return its exit code without letting stderr output
+# abort the script (Windows PowerShell 5.1 turns stderr into terminating errors).
+function Invoke-Quiet([scriptblock]$cmd) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $cmd *> $null; return $LASTEXITCODE }
+    catch { return 1 }
+    finally { $ErrorActionPreference = $prev }
+}
 
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "  Ollama GPU Setup - Windows Installer" -ForegroundColor Cyan
@@ -11,82 +28,98 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
 # --- Step 1: Check WSL2 ---
-Write-Host "[WSL2] Checking WSL installation..." -ForegroundColor Yellow
-$wslInstalled = $false
-try {
-    $wslOutput = wsl --status 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        $wslInstalled = $true
-        Write-Host "[WSL2] WSL2 is installed." -ForegroundColor Green
-    }
-} catch {}
-
-if (-not $wslInstalled) {
-    Write-Host "[WSL2] Installing WSL2 + Ubuntu..." -ForegroundColor Yellow
-    wsl --install
-    Write-Host ""
-    Write-Host "WSL2 has been installed. Please RESTART your computer," -ForegroundColor Red
-    Write-Host "then re-run this script." -ForegroundColor Red
-    exit 0
-}
-
-# Check for a distro
-$distros = wsl --list --quiet 2>&1
-if (-not $distros -or $distros -match "no installed distributions") {
-    Write-Host "[WSL2] Installing Ubuntu..." -ForegroundColor Yellow
+Write-Step "[WSL2] Checking WSL installation..."
+if (-not (Get-Command wsl -ErrorAction SilentlyContinue) -or (Invoke-Quiet { wsl --status }) -ne 0) {
+    Write-Step "[WSL2] Installing WSL2 + Ubuntu..."
     wsl --install -d Ubuntu
     Write-Host ""
-    Write-Host "Ubuntu has been installed in WSL2." -ForegroundColor Green
-    Write-Host "Please set up your Ubuntu user, then re-run this script." -ForegroundColor Yellow
+    Write-Fail "WSL2 has been installed. Please RESTART your computer, then run install.cmd again."
     exit 0
 }
+Write-Ok "[WSL2] WSL2 is installed."
 
+# Pick a real Linux distro. Docker Desktop adds its own internal distros
+# (docker-desktop, docker-desktop-data), which cannot run the installer.
+$prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+$distros = @(wsl --list --quiet 2>$null) |
+    ForEach-Object { ($_ -replace "`0", "").Trim() } |
+    Where-Object { $_ -and $_ -notmatch '^docker-desktop' }
+$ErrorActionPreference = $prev
+
+if (-not $distros) {
+    Write-Step "[WSL2] No Linux distro found. Installing Ubuntu..."
+    wsl --install -d Ubuntu
+    Write-Host ""
+    Write-Ok "Ubuntu has been installed in WSL2."
+    Write-Step "Finish creating your Ubuntu user in the window that opened, then run install.cmd again."
+    exit 0
+}
+$distro = ($distros | Where-Object { $_ -match '^Ubuntu' } | Select-Object -First 1)
+if (-not $distro) { $distro = $distros | Select-Object -First 1 }
+Write-Ok "[WSL2] Using distro: $distro"
 Write-Host ""
 
 # --- Step 2: Check Docker Desktop ---
-Write-Host "[Docker] Checking Docker Desktop..." -ForegroundColor Yellow
-$dockerPath = Get-Command docker -ErrorAction SilentlyContinue
-if (-not $dockerPath) {
-    Write-Host "[Docker] Installing Docker Desktop via winget..." -ForegroundColor Yellow
+Write-Step "[Docker] Checking Docker Desktop..."
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+    Write-Step "[Docker] Installing Docker Desktop via winget..."
     winget install -e --id Docker.DockerDesktop --accept-source-agreements --accept-package-agreements
     Write-Host ""
-    Write-Host "Docker Desktop installed. Please:" -ForegroundColor Yellow
-    Write-Host "  1. Open Docker Desktop" -ForegroundColor White
-    Write-Host "  2. Enable WSL2 integration in Settings > Resources > WSL" -ForegroundColor White
-    Write-Host "  3. Re-run this script" -ForegroundColor White
+    Write-Step "Docker Desktop installed. Please:"
+    Write-Host "  1. Open Docker Desktop and finish its first-run setup" -ForegroundColor White
+    Write-Host "  2. Settings > Resources > WSL Integration: turn on '$distro'" -ForegroundColor White
+    Write-Host "  3. Settings > General: turn on 'Start Docker Desktop when you sign in'" -ForegroundColor White
+    Write-Host "  4. Run install.cmd again" -ForegroundColor White
     exit 0
 }
 
-# Verify Docker is running
-try {
-    docker info 2>&1 | Out-Null
-    Write-Host "[Docker] Docker Desktop is running." -ForegroundColor Green
-} catch {
-    Write-Host "[Docker] Docker Desktop is installed but not running." -ForegroundColor Red
-    Write-Host "Please start Docker Desktop and re-run this script." -ForegroundColor Yellow
+if ((Invoke-Quiet { docker info }) -ne 0) {
+    Write-Fail "[Docker] Docker Desktop is installed but not running."
+    Write-Step "Start Docker Desktop, wait until it says 'Engine running', then run install.cmd again."
     exit 1
 }
-
+Write-Ok "[Docker] Docker Desktop is running."
 Write-Host ""
 
 # --- Step 3: Check NVIDIA drivers ---
-Write-Host "[GPU] Checking NVIDIA drivers..." -ForegroundColor Yellow
-try {
-    $nvidiaSmi = nvidia-smi --query-gpu=name --format=csv,noheader 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "[GPU] NVIDIA GPU detected: $($nvidiaSmi.Trim())" -ForegroundColor Green
-    }
-} catch {
-    Write-Host "[GPU] WARNING: nvidia-smi not found." -ForegroundColor Red
-    Write-Host "  Install NVIDIA drivers from: https://www.nvidia.com/Download/index.aspx" -ForegroundColor Yellow
+Write-Step "[GPU] Checking NVIDIA drivers..."
+$gpuName = $null
+if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $gpuName = (nvidia-smi --query-gpu=name --format=csv,noheader 2>$null | Select-Object -First 1)
+    $ErrorActionPreference = $prev
+}
+if ($gpuName) {
+    Write-Ok "[GPU] NVIDIA GPU detected: $($gpuName.Trim())"
+} else {
+    Write-Fail "[GPU] WARNING: no NVIDIA GPU found (nvidia-smi missing or failed)."
+    Write-Host "  Install drivers from https://www.nvidia.com/Download/index.aspx for GPU speed." -ForegroundColor Yellow
     Write-Host "  Continuing in CPU-only mode..." -ForegroundColor Yellow
 }
-
 Write-Host ""
 
 # --- Step 4: Run install.sh in WSL2 ---
-Write-Host "[Setup] Launching install.sh in WSL2..." -ForegroundColor Yellow
+Write-Step "[Setup] Launching install.sh in WSL2 ($distro)..."
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$wslPath = ($scriptDir -replace '\\', '/' -replace '^(\w):', { "/mnt/$($_.Groups[1].Value.ToLower())" })
+if ($scriptDir -notmatch '^[A-Za-z]:\\') {
+    Write-Fail "Run the installer from a local drive (e.g. C:\...), not a network path: $scriptDir"
+    exit 1
+}
+# C:\Users\me\olama-setup -> /mnt/c/Users/me/olama-setup
+$wslPath = "/mnt/" + $scriptDir.Substring(0, 1).ToLower() + ($scriptDir.Substring(2) -replace '\\', '/')
+$quotedPath = "'" + ($wslPath -replace "'", "'\''") + "'"
+$extraArgs = ($args | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
 
-wsl bash -c "cd '$wslPath' && chmod +x install.sh scripts/*.sh && ./install.sh $args"
+# Strip Windows line endings in case the repo was checked out before .gitattributes existed.
+$bashCmd = "cd $quotedPath && sed -i 's/\r`$//' install.sh setup.sh scripts/*.sh && bash ./install.sh $extraArgs"
+wsl -d $distro -- bash -c $bashCmd
+$code = $LASTEXITCODE
+
+Write-Host ""
+if ($code -eq 0) {
+    Write-Ok "Install finished. Open http://localhost:3000 and create your admin account."
+    Write-Host "From now on use start.cmd / stop.cmd in this folder." -ForegroundColor White
+} else {
+    Write-Fail "Install failed (exit code $code). Scroll up for the first error."
+}
+exit $code
