@@ -85,6 +85,21 @@ function Set-IniValue([string]$path, [string]$section, [string]$key, [string]$va
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "  Ollama GPU Setup - Windows Installer" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
+# Show which version is running (helps when comparing with what's on GitHub).
+$headFile = Join-Path $scriptDir ".git\HEAD"
+if (Test-Path $headFile) {
+    $head = (Get-Content $headFile -TotalCount 1).Trim()
+    if ($head -match '^ref: (.+)$') {
+        $refFile = Join-Path $scriptDir (".git\" + $matches[1])
+        if (Test-Path $refFile) { $head = (Get-Content $refFile -TotalCount 1).Trim() }
+        else {
+            $packed = Join-Path $scriptDir ".git\packed-refs"
+            $line = if (Test-Path $packed) { Get-Content $packed | Where-Object { $_ -match " $([regex]::Escape($matches[1]))$" } | Select-Object -First 1 }
+            $head = if ($line) { $line.Split(' ')[0] } else { "" }
+        }
+    }
+    if ($head.Length -ge 7) { Write-Host "  Version: $($head.Substring(0, 7))" -ForegroundColor Gray }
+}
 Write-Host ""
 
 if ($scriptDir -notmatch '^[A-Za-z]:\\') {

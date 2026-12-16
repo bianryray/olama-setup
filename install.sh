@@ -223,10 +223,13 @@ model_exists() {
     case "$code" in 200) return 0 ;; 404|400) return 1 ;; *) return 2 ;; esac
 }
 # Print the names in a comma-separated list that don't exist on ollama.com.
+# All-digit names (a menu answer saved by mistake) never exist; no check needed.
 missing_models() {
-    local m
+    local m rc
     for m in ${1//,/ }; do
-        if model_exists "$m"; then :; elif [[ $? -eq 1 ]]; then echo "$m"; fi
+        if [[ "$m" =~ ^[0-9]+$ ]]; then echo "$m"; continue; fi
+        rc=0; model_exists "$m" || rc=$?
+        if [[ $rc -eq 1 ]]; then echo "$m"; fi
     done
     return 0
 }
@@ -278,6 +281,9 @@ CURRENT="$(env_get MODELS)"
 if [[ -z "$CUSTOM_MODELS" && -n "$CURRENT" ]]; then
     # Catch a bad saved list (e.g. a typo from an earlier run) before pulling it.
     BAD="$(missing_models "$CURRENT" | paste -sd' ' -)"
+    if [[ -z "$BAD" ]] && ! curl -s -o /dev/null -m 10 https://registry.ollama.ai/v2/ 2>/dev/null; then
+        echo "[Models] Couldn't reach ollama.com to check the model names in .env; using them as they are."
+    fi
     if [[ -n "$BAD" ]]; then
         echo "[Models] Not found on ollama.com: $BAD (from MODELS in .env)"
         if [[ -t 0 ]]; then CURRENT=""; else echo "         Fix MODELS in .env; continuing with the rest."; fi
