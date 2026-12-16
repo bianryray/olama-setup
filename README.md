@@ -290,8 +290,13 @@ they can be pulled again.
 - Install `certs/local-ca.crt` on that device (see HTTPS)
 - If you use a new IP or name, run the installer again to re-issue the certificate
 
-**Ports 80 or 443 already in use:**
-- Set `HTTP_PORT` / `HTTPS_PORT` in `.env` to free ports (e.g. `8080` / `8443`) and run the installer again
+**A port is already in use:**
+- The installer checks every port before starting (on Windows, including the ranges Windows
+  reserves for Hyper-V/WSL). If one is taken, it switches to the next free one, saves it in
+  `.env` and prints it, e.g. `HTTPS_PORT: port 443 is in use ... using 8443 instead`. Use the
+  address shown at the end of the install. If Ollama's own Windows app is installed, it
+  holds 11434, so the Docker Ollama moves to 11435.
+- To choose ports yourself, set them in `.env` and run the installer again.
 
 **"required variable WEBUI_SECRET_KEY is missing":**
 - Your `.env` is from an older version. Run the installer once; it adds the missing settings.

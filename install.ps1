@@ -119,9 +119,17 @@ Write-Host ""
 if ($code -eq 0) {
     # Trust the local CA on this PC so the browser shows no warning here.
     $caFile = Join-Path $scriptDir "certs\local-ca.crt"
-    $url = "http://localhost:3000"
-    if (Test-Path $caFile) {
-        $url = "https://localhost"
+    $envVals = @{}
+    Get-Content (Join-Path $scriptDir ".env") | ForEach-Object {
+        if ($_ -match '^([A-Z_]+)=(.*)$') { $envVals[$matches[1]] = $matches[2].Trim('"') }
+    }
+    $portSuffix = if ($envVals.HTTPS_PORT -and $envVals.HTTPS_PORT -ne "443") { ":" + $envVals.HTTPS_PORT } else { "" }
+    $url = switch ($envVals.HTTPS_MODE) {
+        "off"         { "http://localhost:" + $envVals.WEBUI_PORT }
+        "letsencrypt" { "https://" + $envVals.HTTPS_DOMAIN + $portSuffix }
+        default       { "https://localhost" + $portSuffix }
+    }
+    if ((Test-Path $caFile) -and $envVals.HTTPS_MODE -ne "off") {
         $ca = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $caFile
         if (-not (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $ca.Thumbprint)) {
             Import-Certificate -FilePath $caFile -CertStoreLocation Cert:\LocalMachine\Root | Out-Null

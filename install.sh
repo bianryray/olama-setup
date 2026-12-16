@@ -188,6 +188,60 @@ case "$HTTPS_MODE" in
 esac
 env_set COMPOSE_PATH_SEPARATOR ","
 env_set COMPOSE_FILE "$COMPOSE_FILES"
+
+# --- Ports: move off any port another program is already using ---
+# Under WSL the ports are opened on Windows, so ask Windows (including the port
+# ranges Windows reserves for Hyper-V/WSL, which Docker cannot bind either).
+list_busy_ports() {
+    if $IS_WSL && command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command '
+            Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalPort }
+            netsh interface ipv4 show excludedportrange protocol=tcp | ForEach-Object {
+                if ($_ -match "^\s*(\d+)\s+(\d+)") { $a = [int]$matches[1]; $b = [int]$matches[2]; if ($b - $a -lt 5000) { $a..$b } }
+            }' 2>/dev/null | tr -d '\r'
+    elif [[ "$OS" == "Darwin" ]]; then
+        lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}' | sed 's/.*://'
+    elif command -v ss >/dev/null 2>&1; then
+        ss -Htln 2>/dev/null | awk '{print $4}' | sed 's/.*://'
+    else
+        netstat -tln 2>/dev/null | awk 'NR>2 {print $4}' | sed 's/.*://'
+    fi
+}
+PROJECT="$(basename "$SCRIPT_DIR" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-')"
+BUSY_PORTS="$(list_busy_ports | grep -E '^[0-9]+$' | sort -u || true)"
+# Ports held by this stack's own containers are fine to reuse.
+OUR_PORTS="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Ports}}' 2>/dev/null \
+    | grep -oE ':[0-9]+->' | tr -d ':>-' | sort -u || true)"
+ASSIGNED=""
+
+port_taken() {
+    grep -qx "$1" <<< "$ASSIGNED" && return 0
+    grep -qx "$1" <<< "$OUR_PORTS" && return 1
+    grep -qx "$1" <<< "$BUSY_PORTS"
+}
+# pick_port KEY candidate... : keep KEY's port if free, else take the first free candidate.
+pick_port() {
+    local key="$1" cur p; shift
+    cur="$(env_get "$key")"
+    if [[ -n "$cur" ]] && ! port_taken "$cur"; then
+        ASSIGNED+=$'\n'"$cur"; return
+    fi
+    for p in "$@"; do
+        if ! port_taken "$p"; then
+            echo "[Ports] $key: port $cur is in use by another program; using $p instead."
+            env_set "$key" "$p"
+            ASSIGNED+=$'\n'"$p"; return
+        fi
+    done
+    echo "ERROR: no free port for $key (tried $cur $*). Set $key in .env to a free port."
+    exit 1
+}
+pick_port OLLAMA_PORT 11434 11435 11436 11437
+pick_port WEBUI_PORT 3000 3001 3002 3080
+if [[ "$HTTPS_MODE" != "off" ]]; then
+    pick_port HTTPS_PORT 443 8443 9443 10443
+    pick_port HTTP_PORT 80 8080 8081 8880
+fi
 echo "[Config] .env ready ($ENV_FILE)."
 echo ""
 
