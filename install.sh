@@ -94,35 +94,75 @@ if [[ "$GPU_TYPE" == "nvidia" ]]; then
     echo ""
 fi
 
-# --- Step 5: Generate .env ---
-echo "[Config] Generating .env..."
-cat > "$SCRIPT_DIR/.env" <<EOF
-GPU_TYPE=$GPU_TYPE
-OLLAMA_PORT=${CUSTOM_PORT:-11434}
-WEBUI_PORT=${CUSTOM_WEBUI_PORT:-3000}
-WEBUI_AUTH=true
-MODELS=${CUSTOM_MODELS:-qwen3:14b,qwen2.5-coder:7b}
-EOF
-echo "[Config] .env created."
+# --- Step 5: Write .env (keeps existing settings) ---
+ENV_FILE="$SCRIPT_DIR/.env"
+echo "[Config] Updating .env..."
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE" 2>/dev/null || true
+
+# Set KEY=VALUE, replacing any existing line for KEY.
+env_set() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp)"
+    grep -v "^${key}=" "$ENV_FILE" > "$tmp" || true
+    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+    cat "$tmp" > "$ENV_FILE"
+    rm -f "$tmp"
+}
+# Add KEY=VALUE only if KEY is not already in .env.
+env_default() {
+    grep -q "^$1=" "$ENV_FILE" || printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"
+}
+
+# Docker cannot reach the Apple GPU, so Metal machines run the CPU stack.
+case "$GPU_TYPE" in
+    nvidia) COMPOSE_FILES="docker-compose.yml,docker-compose.nvidia.yml" ;;
+    amd)    COMPOSE_FILES="docker-compose.yml,docker-compose.amd.yml" ;;
+    *)      COMPOSE_FILES="docker-compose.yml" ;;
+esac
+
+# Hardware facts are refreshed on every run; everything else is only defaulted.
+env_set GPU_TYPE "$GPU_TYPE"
+env_set COMPOSE_PATH_SEPARATOR ","
+env_set COMPOSE_FILE "$COMPOSE_FILES"
+[[ -n "$CUSTOM_PORT" ]]       && env_set OLLAMA_PORT "$CUSTOM_PORT"
+[[ -n "$CUSTOM_WEBUI_PORT" ]] && env_set WEBUI_PORT "$CUSTOM_WEBUI_PORT"
+[[ -n "$CUSTOM_MODELS" ]]     && env_set MODELS "$CUSTOM_MODELS"
+
+env_default OLLAMA_PORT 11434
+env_default WEBUI_PORT 3000
+env_default OLLAMA_BIND 0.0.0.0
+env_default WEBUI_BIND 0.0.0.0
+env_default MODELS "qwen3:14b,qwen2.5-coder:7b"
+env_default OLLAMA_VERSION 0.40.22
+env_default OPEN_WEBUI_VERSION v0.14.0
+env_default OLLAMA_KEEP_ALIVE 30m
+env_default OLLAMA_NUM_PARALLEL ""
+env_default OLLAMA_MAX_LOADED_MODELS ""
+env_default WEBUI_AUTH true
+env_default WEBUI_NAME "\"Local AI\""
+env_default ENABLE_SIGNUP true
+env_default DEFAULT_USER_ROLE pending
+if ! grep -q "^WEBUI_SECRET_KEY=." "$ENV_FILE"; then
+    env_set WEBUI_SECRET_KEY "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    echo "[Config] Generated WEBUI_SECRET_KEY."
+fi
+echo "[Config] .env ready ($ENV_FILE)."
 echo ""
 
 # --- Step 6: Start services ---
 echo "[Docker] Starting Ollama + Open WebUI..."
-COMPOSE_CMD="docker compose -f $SCRIPT_DIR/docker-compose.yml"
-
-if [[ "$GPU_TYPE" == "cpu" ]]; then
-    COMPOSE_CMD="$COMPOSE_CMD -f $SCRIPT_DIR/docker-compose.cpu.yml"
-fi
-
-$COMPOSE_CMD up -d
+cd "$SCRIPT_DIR"
+docker compose up -d --remove-orphans
 echo ""
 
 # --- Step 7: Pull models ---
 bash "$SCRIPT_DIR/setup.sh"
 
 # --- Step 8: Summary ---
-OLLAMA_PORT="${CUSTOM_PORT:-11434}"
-WEBUI_PORT="${CUSTOM_WEBUI_PORT:-3000}"
+OLLAMA_PORT="$(grep '^OLLAMA_PORT=' "$ENV_FILE" | cut -d= -f2)"
+WEBUI_PORT="$(grep '^WEBUI_PORT=' "$ENV_FILE" | cut -d= -f2)"
+FIRST_MODEL="$(grep '^MODELS=' "$ENV_FILE" | cut -d= -f2 | cut -d, -f1)"
 
 echo ""
 echo "============================================"
@@ -137,7 +177,7 @@ echo "  --- Agent Integration ---"
 echo ""
 echo "  curl (generate):"
 echo "    curl http://localhost:$OLLAMA_PORT/api/generate -d '{"
-echo "      \"model\": \"qwen3:14b\","
+echo "      \"model\": \"$FIRST_MODEL\","
 echo "      \"prompt\": \"Hello\""
 echo "    }'"
 echo ""

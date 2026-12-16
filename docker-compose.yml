@@ -1,19 +1,30 @@
+# Base stack (CPU). GPU support is layered on by docker-compose.nvidia.yml or
+# docker-compose.amd.yml; install.sh records which files to use in .env
+# (COMPOSE_FILE), so a plain `docker compose up -d` in this folder does the right thing.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.22}
     container_name: ollama
     restart: unless-stopped
     ports:
-      - "${OLLAMA_PORT:-11434}:11434"
+      - "${OLLAMA_BIND:-0.0.0.0}:${OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama_data:/root/.ollama
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: ${GPU_TYPE:-nvidia}
-              count: all
-              capabilities: [gpu]
+    environment:
+      # Blank means "let Ollama decide" (it sizes these to available memory).
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-}
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
     # The official ollama/ollama image ships without curl/wget, so the
     # healthcheck uses the ollama CLI (always present), which hits the local API.
     healthcheck:
@@ -24,16 +35,25 @@ services:
       start_period: 30s
 
   open-webui:
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui:${OPEN_WEBUI_VERSION:-v0.14.0}
     container_name: open-webui
     restart: unless-stopped
     ports:
-      - "${WEBUI_PORT:-3000}:8080"
+      - "${WEBUI_BIND:-0.0.0.0}:${WEBUI_PORT:-3000}:8080"
     volumes:
       - open_webui_data:/app/backend/data
     environment:
       - OLLAMA_BASE_URL=http://ollama:11434
       - WEBUI_AUTH=${WEBUI_AUTH:-true}
+      # Fixed key so logins survive container updates. install.sh generates one.
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?WEBUI_SECRET_KEY is not set - run the installer to generate .env}
+      - WEBUI_NAME=${WEBUI_NAME:-Local AI}
+      # These two only apply on first start; afterwards the Admin Panel setting wins.
+      - ENABLE_SIGNUP=${ENABLE_SIGNUP:-true}
+      - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
     depends_on:
       ollama:
         condition: service_healthy

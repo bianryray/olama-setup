@@ -1,0 +1,10 @@
+# NVIDIA GPU overlay (Linux with NVIDIA Container Toolkit, or Windows via Docker Desktop + WSL2).
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

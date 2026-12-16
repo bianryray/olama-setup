@@ -1,0 +1,7 @@
+# AMD GPU overlay (Linux with ROCm). Uses Ollama's ROCm image and passes the GPU devices through.
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.22}-rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
