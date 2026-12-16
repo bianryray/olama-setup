@@ -212,38 +212,84 @@ env_default OLLAMA_PORT 11434
 env_default WEBUI_PORT 3000
 env_default OLLAMA_BIND 0.0.0.0
 env_default WEBUI_BIND 0.0.0.0
-if [[ -z "$CUSTOM_MODELS" ]] && ! grep -q '^MODELS=.' "$ENV_FILE"; then
-    CHOSEN="$RECOMMENDED"
-    if [[ -t 0 ]]; then
-        echo ""
-        echo "[Models] Pick a set for this machine ($WHY):"
-        echo "  1) Qwen - best for coding (Alibaba, China)  [recommended]"
-        echo "       $SET_QWEN"
-        echo "  2) Qwen uncensored - community 'abliterated' builds, refusals removed"
-        echo "       $SET_UNCENSORED"
-        echo "  3) Non-Chinese - Google Gemma / OpenAI gpt-oss"
-        echo "       $SET_WESTERN"
-        echo "  4) Non-Chinese uncensored"
-        echo "       $SET_WESTERN_UNCENSORED"
-        echo "  Models run locally either way: nothing is sent to the model's maker."
-        echo "  Combine sets with commas (e.g. 1,3), or type your own list of model"
-        echo "  names (browse https://ollama.com/library). More can be added later in the portal."
-        read -r -p "  Choice [1]: " ANSWER || ANSWER=""
-        # Spaces and commas both separate entries: "1 3", "1,3" and "a, b" all work.
-        ANSWER="$(echo "$ANSWER" | tr ' ' ',' | tr -s ',' | sed -e 's/^,//' -e 's/,$//')"
-        if [[ "$ANSWER" =~ ^[1-4](,[1-4])*$ ]]; then
-            CHOSEN=""
-            for n in ${ANSWER//,/ }; do CHOSEN="$CHOSEN,$(model_set "$n")"; done
-            # Drop duplicates, keep order.
-            CHOSEN="$(tr ',' '\n' <<< "$CHOSEN" | awk 'NF && !seen[$0]++' | paste -sd, -)"
-        elif [[ -n "$ANSWER" ]]; then
-            CHOSEN="$ANSWER"
-        fi
+# Does a model exist on ollama.com? 0 = yes, 1 = no, 2 = couldn't check (offline).
+model_exists() {
+    local name="${1%%:*}" tag=latest code
+    [[ "$1" == *:* ]] && tag="${1#*:}"
+    [[ "$name" == */* ]] || name="library/$name"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
+        -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+        "https://registry.ollama.ai/v2/$name/manifests/$tag" 2>/dev/null)" || true
+    case "$code" in 200) return 0 ;; 404|400) return 1 ;; *) return 2 ;; esac
+}
+# Print the names in a comma-separated list that don't exist on ollama.com.
+missing_models() {
+    local m
+    for m in ${1//,/ }; do
+        if model_exists "$m"; then :; elif [[ $? -eq 1 ]]; then echo "$m"; fi
+    done
+    return 0
+}
+# Turn a menu answer into a model list (in CHOSEN). Returns 1 with a message if invalid.
+#   ""           -> recommended set
+#   "1,3" "1 3" "13" -> those sets combined
+#   "a:1b, b"    -> those models, if they exist on ollama.com
+parse_choice() {
+    local answer n bad
+    answer="$(echo "$1" | tr ' ' ',' | tr -s ',' | sed -e 's/^,//' -e 's/,$//')"
+    if [[ -z "$answer" ]]; then CHOSEN="$RECOMMENDED"; return 0; fi
+    if [[ "$answer" =~ ^[0-9,]+$ ]]; then
+        if [[ ! "$answer" =~ ^[1-4,]+$ ]]; then echo "  Pick sets 1 to 4."; return 1; fi
+        CHOSEN=""
+        for n in $(echo "${answer//,/}" | grep -o .); do CHOSEN="$CHOSEN,$(model_set "$n")"; done
+        CHOSEN="$(tr ',' '\n' <<< "$CHOSEN" | awk 'NF && !seen[$0]++' | paste -sd, -)"
+        return 0
     fi
+    bad="$(missing_models "$answer" | paste -sd' ' -)"
+    if [[ -n "$bad" ]]; then
+        echo "  Not found on ollama.com: $bad"
+        echo "  Check the exact name and size tag, e.g. qwen3.5:9b or huihui_ai/qwen3.5-abliterated:9b"
+        return 1
+    fi
+    CHOSEN="$answer"
+}
+choose_models() {
+    echo ""
+    echo "[Models] Pick a set for this machine ($WHY):"
+    echo "  1) Qwen - best for coding (Alibaba, China)  [recommended]"
+    echo "       $SET_QWEN"
+    echo "  2) Qwen uncensored - community 'abliterated' builds, refusals removed"
+    echo "       $SET_UNCENSORED"
+    echo "  3) Non-Chinese - Google Gemma / OpenAI gpt-oss"
+    echo "       $SET_WESTERN"
+    echo "  4) Non-Chinese uncensored"
+    echo "       $SET_WESTERN_UNCENSORED"
+    echo "  Models run locally either way: nothing is sent to the model's maker."
+    echo "  Several sets: 1,3 or 1 3 or 13.  Or type model names (https://ollama.com/library)."
+    echo "  More can be added later in the portal."
+    local answer
+    while true; do
+        read -r -p "  Choice [1]: " answer || answer=""
+        parse_choice "$answer" && break
+    done
+}
+
+CURRENT="$(env_get MODELS)"
+if [[ -z "$CUSTOM_MODELS" && -n "$CURRENT" ]]; then
+    # Catch a bad saved list (e.g. a typo from an earlier run) before pulling it.
+    BAD="$(missing_models "$CURRENT" | paste -sd' ' -)"
+    if [[ -n "$BAD" ]]; then
+        echo "[Models] Not found on ollama.com: $BAD (from MODELS in .env)"
+        if [[ -t 0 ]]; then CURRENT=""; else echo "         Fix MODELS in .env; continuing with the rest."; fi
+    fi
+fi
+if [[ -z "$CUSTOM_MODELS" && -z "$CURRENT" ]]; then
+    CHOSEN="$RECOMMENDED"
+    [[ -t 0 ]] && choose_models
     env_set MODELS "$CHOSEN"
-    echo "[Models] Using: $CHOSEN (change MODELS in .env and re-run the installer to add more)"
+    echo "[Models] Using: $CHOSEN"
+    echo "         (to choose again: delete the MODELS line in .env and re-run the installer)"
 elif [[ -z "$CUSTOM_MODELS" ]]; then
-    CURRENT="$(env_get MODELS)"
     [[ "$CURRENT" != "$RECOMMENDED" ]] && echo "[Models] Keeping your models: $CURRENT (recommended here: $RECOMMENDED)"
 fi
 env_default OLLAMA_VERSION 0.40.22
@@ -394,7 +440,14 @@ docker compose up -d --remove-orphans
 echo ""
 
 # --- Step 7: Pull models ---
-bash "$SCRIPT_DIR/setup.sh"
+# A model that fails to download shouldn't stop the rest of the setup: the
+# portal works, and models can be added from it at any time.
+MODELS_OK=true
+bash "$SCRIPT_DIR/setup.sh" || {
+    code=$?
+    [[ $code -eq 2 ]] || exit $code   # 2 = some models failed; anything else is fatal
+    MODELS_OK=false
+}
 
 # --- Step 8: Summary ---
 OLLAMA_PORT="$(grep '^OLLAMA_PORT=' "$ENV_FILE" | cut -d= -f2)"
@@ -435,3 +488,8 @@ echo ""
 echo "  Pull more models:"
 echo "    docker exec ollama ollama pull <model-name>"
 echo "============================================"
+if ! $MODELS_OK; then
+    echo ""
+    echo "  WARNING: some models failed to download (see above). Everything else is set up;"
+    echo "  add models from the portal (Admin Panel > Settings > Models) or fix MODELS in .env."
+fi

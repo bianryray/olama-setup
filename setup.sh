@@ -58,8 +58,9 @@ done
 
 if [[ ${#FAILED[@]} -gt 0 ]]; then
     echo "=== Pulled $((COUNT - ${#FAILED[@]}))/$COUNT models. Failed: ${FAILED[*]} ==="
-    echo "Check the model names at https://ollama.com/library and re-run the installer."
-    exit 1
+    echo "Check the model names at https://ollama.com/library, then fix MODELS in .env and"
+    echo "re-run the installer, or add models from the portal (Admin Panel > Settings > Models)."
+    exit 2
 fi
 
 echo "=== All $COUNT models pulled ==="
