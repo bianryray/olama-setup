@@ -56,6 +56,11 @@ services:
       # Defaults for every model (a model's own settings win). "Ask User" is off:
       # small local models call it without the answer options it requires, so it fails.
       - DEFAULT_MODEL_METADATA=${DEFAULT_MODEL_METADATA:-{}}
+      # Background jobs after each reply (chat title, follow-up suggestions) run without
+      # "thinking", so they take a second instead of holding up the next message.
+      # Chat tags are off: one less model call per reply.
+      - SYSTEM_MODEL_PARAMS=${SYSTEM_MODEL_PARAMS:-{}}
+      - ENABLE_TAGS_GENERATION=${ENABLE_TAGS_GENERATION:-false}
       - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
     security_opt:
       - no-new-privileges:true
