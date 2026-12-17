@@ -27,7 +27,9 @@ if defined HTTPS_PORT if not "%HTTPS_PORT%"=="443" set PORT_SUFFIX=:%HTTPS_PORT%
 set URL=https://localhost%PORT_SUFFIX%
 if "%HTTPS_MODE%"=="off" set URL=http://localhost:%WEBUI_PORT%
 if not defined HTTPS_MODE set URL=http://localhost:%WEBUI_PORT%
-set PROBE=%URL%
+set PROBE=https://127.0.0.1%PORT_SUFFIX%
+if "%HTTPS_MODE%"=="off" set PROBE=http://127.0.0.1:%WEBUI_PORT%
+if not defined HTTPS_MODE set PROBE=http://127.0.0.1:%WEBUI_PORT%
 if "%HTTPS_MODE%"=="letsencrypt" set URL=https://%HTTPS_DOMAIN%%PORT_SUFFIX%
 
 curl.exe -skf -o NUL -m 3 "%PROBE%/health" >nul 2>&1
@@ -40,14 +42,18 @@ if not errorlevel 1 (
 echo Starting...
 powershell -NoProfile -Command "Start-Process wsl.exe -ArgumentList '-d OllamaStack -u root --cd \"%~dp0.\" --exec /bin/bash scripts/stack-run.sh' -WindowStyle Hidden"
 
-set /a tries=0
-:wait
-ping -n 4 127.0.0.1 >nul
-curl.exe -skf -o NUL -m 3 "%PROBE%/health" >nul 2>&1
+rem Wait up to 3 minutes (by the clock) for the portal to answer.
+powershell -NoProfile -Command "$sw=[Diagnostics.Stopwatch]::StartNew(); while ($sw.Elapsed.TotalSeconds -lt 180) { $c = curl.exe -sk -o NUL -w '%%{http_code}' -m 3 '%PROBE%/health' 2>$null; if ($c -eq '200') { exit 0 }; Start-Sleep 3 }; exit 1"
 if not errorlevel 1 goto running
-set /a tries+=1
-if %tries% lss 60 goto wait
-echo Did not come up within 3 minutes. Check: wsl -d OllamaStack -u root -- docker ps
+
+echo.
+echo Did not come up within 3 minutes. Current state:
+echo.
+wsl -d OllamaStack -u root -- systemctl is-active docker
+wsl -d OllamaStack -u root -- /usr/local/bin/docker ps -a --format "table {{.Names}}\t{{.Status}}"
+echo.
+echo Logs: wsl -d OllamaStack -u root -- docker logs --tail 40 open-webui
+echo If it stays stuck: shutdown.cmd, then start.cmd again.
 pause
 exit /b 1
 
