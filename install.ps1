@@ -179,6 +179,11 @@ if ((Get-Distros) -notcontains $Distro) {
         exit 1
     }
 }
+# Everything runs as root, so skip Ubuntu's first-run "create a user" prompt that would
+# otherwise appear if someone opens the environment with a plain `wsl -d OllamaStack`.
+Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss" -ErrorAction SilentlyContinue |
+    Where-Object { (Get-ItemProperty $_.PSPath).DistributionName -eq $Distro } |
+    ForEach-Object { Set-ItemProperty $_.PSPath -Name RunOOBE -Value 0; Set-ItemProperty $_.PSPath -Name DefaultUid -Value 0 }
 # Don't take over as the default distro: Docker Desktop and your own WSL use rely on it.
 if ($previousDefault -and $previousDefault -ne $Distro -and $previousDefault -notmatch '^docker-desktop') {
     Invoke-Quiet { wsl --set-default $previousDefault } | Out-Null
@@ -186,8 +191,8 @@ if ($previousDefault -and $previousDefault -ne $Distro -and $previousDefault -no
 Write-Ok "[WSL] '$Distro' ready."
 Write-Host ""
 
-# Remove our IPv6 localhost forwards (re-added in step 9) so the port check in
-# install.sh doesn't mistake them for other programs using the ports.
+# Remove IPv6 localhost forwards made by older versions: they hold the stack's
+# ports after a reboot (see the end of step 9).
 $oldVals = Read-EnvFile
 foreach ($p in ("$($oldVals.PORTPROXY_PORTS)" -split ',' | Where-Object { $_ })) {
     Invoke-Quiet { netsh interface portproxy delete v6tov4 listenport=$p listenaddress=::1 } | Out-Null
@@ -304,20 +309,11 @@ if (-not $started) {
 }
 Write-Ok "[Start] Running."
 
-# Windows resolves "localhost" to IPv6 (::1) first, but WSL's mirrored networking
-# only forwards IPv4 loopback. Without this, tools using localhost:11434 wait ~21s
-# per connection. Forward [::1]:port to 127.0.0.1:port for each stack port.
-$fwdPorts = @($envVals.OLLAMA_PORT, $envVals.HTTPS_PORT, $envVals.HTTP_PORT, $envVals.WEBUI_PORT) | Where-Object { $_ } | Select-Object -Unique
-if ($envVals.HTTPS_MODE -eq "off") { $fwdPorts = @($envVals.OLLAMA_PORT, $envVals.WEBUI_PORT) | Where-Object { $_ } | Select-Object -Unique }
-foreach ($p in $fwdPorts) {
-    Invoke-Quiet { netsh interface portproxy add v6tov4 listenport=$p listenaddress=::1 connectport=$p connectaddress=127.0.0.1 } | Out-Null
-}
-Set-EnvValue "PORTPROXY_PORTS" ($fwdPorts -join ',')
-$sw = [Diagnostics.Stopwatch]::StartNew()
-$c = curl.exe -s -o NUL -w "%{http_code}" -m 10 "http://[::1]:$($envVals.OLLAMA_PORT)/api/tags" 2>$null
-$sw.Stop()
-if ($c -eq "200") { Write-Ok ("[Network] localhost works over IPv6 too ({0:N1}s)." -f $sw.Elapsed.TotalSeconds) }
-else { Write-Step "[Network] IPv6 localhost forward not answering; use 127.0.0.1 instead of localhost for the API." }
+# Older versions forwarded IPv6 localhost ([::1]) to the stack with netsh portproxy.
+# Windows recreates those listeners at boot, before WSL starts, and they then hold
+# the ports so the stack can't start after a reboot. They were removed in step 5;
+# record that none are left.
+Set-EnvValue "PORTPROXY_PORTS" ""
 
 # --- Step 10: Trust the local CA on this PC, check LAN access, summary ---
 $caFile = Join-Path $scriptDir "certs\local-ca.crt"

@@ -285,17 +285,18 @@ Only open it on a network you trust, or limit it to your own devices at your rou
 Apps running on the server can use Ollama directly, without a key:
 
 ```bash
-curl http://localhost:11434/api/generate -d '{"model": "qwen3.5:9b", "prompt": "Hello"}'
+curl http://127.0.0.1:11434/api/generate -d '{"model": "qwen3.5:9b", "prompt": "Hello"}'
 ```
 
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://localhost:11434/v1", api_key="unused")
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="unused")
 ```
 
-LangChain: `ChatOllama(model="qwen3.5:9b", base_url="http://localhost:11434")`.
-CrewAI: `LLM(model="ollama/qwen3.5:9b", base_url="http://localhost:11434")`.
-On Windows, the server's own apps can use `http://localhost:11434` too.
+LangChain: `ChatOllama(model="qwen3.5:9b", base_url="http://127.0.0.1:11434")`.
+CrewAI: `LLM(model="ollama/qwen3.5:9b", base_url="http://127.0.0.1:11434")`.
+On Windows use `127.0.0.1`, not `localhost`: Windows tries IPv6 first for `localhost`, and
+WSL doesn't answer there, so some apps wait ~20 seconds before falling back.
 
 ## HTTPS
 
@@ -433,9 +434,16 @@ docker compose start open-webui
 - The installer tests the boot task. If Windows wouldn't run it without a signed-in user,
   it switches to starting at sign-in and says so. Check with `Get-ScheduledTask OllamaStack`.
 
-**Apps using `localhost:11434` are slow to connect (Windows):**
-- The installer forwards IPv6 `localhost` to the stack; if it reported a problem, use
-  `127.0.0.1` instead of `localhost` in the app's settings
+**Apps using `localhost:11434` take ~20 seconds to connect (Windows):**
+- Windows tries IPv6 (`::1`) first for `localhost`, and WSL doesn't answer on it. Use
+  `http://127.0.0.1:11434` in the app's settings. Browsers aren't affected.
+
+**`start.cmd` times out and the logs say "port is already in use":**
+- Another program holds one of the stack's ports, often Docker Desktop running old
+  `ollama` / `open-webui` containers from an earlier setup. Quit Docker Desktop (or delete
+  those containers in it), then run `start.cmd` again. Versions before Dec 2026 also
+  added IPv6 localhost forwards that cause this after a reboot; run `install.cmd` once to
+  remove them.
 
 **Installer finished but the page doesn't load:**
 - `docker ps` (Windows: `wsl -d OllamaStack -u root -- docker ps`) should list `ollama`,
