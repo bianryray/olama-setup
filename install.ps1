@@ -219,6 +219,18 @@ if (-not $envVals.ContainsKey("AUTOSTART")) {
     Set-EnvValue "AUTOSTART" $auto
     $envVals["AUTOSTART"] = $auto
 }
+# --- Step 7b: Ollama's API for other devices ---
+if (-not $envVals.ContainsKey("OLLAMA_LAN")) {
+    Write-Host ""
+    Write-Host "Let other devices use Ollama's API directly on port $($envVals.OLLAMA_PORT)?" -ForegroundColor White
+    Write-Host "  Yes: agents and apps on your network connect to http://<this-PC>:$($envVals.OLLAMA_PORT)." -ForegroundColor Gray
+    Write-Host "       It has NO password: anyone on the network can use and download models." -ForegroundColor Gray
+    Write-Host "  No:  only this PC can use it; other devices use https://<this-PC>/api with an API key." -ForegroundColor Gray
+    $ans = Read-Host "Open the Ollama API to the network? [y/N]"
+    $lan = if ($ans -match '^[yY]') { "true" } else { "false" }
+    Set-EnvValue "OLLAMA_LAN" $lan
+    $envVals["OLLAMA_LAN"] = $lan
+}
 $launcher = "-d $Distro -u root --cd `"$scriptDir`" --exec /bin/bash scripts/stack-run.sh"
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 if ($envVals.AUTOSTART -eq "true") {
@@ -240,11 +252,16 @@ if ($envVals.AUTOSTART -eq "true") {
 # --- Step 8: Let other devices in (Hyper-V firewall guards WSL; web ports only) ---
 $webPorts = @($envVals.HTTPS_PORT, $envVals.HTTP_PORT, $envVals.WEBUI_PORT) | Where-Object { $_ } | Select-Object -Unique
 if ($envVals.HTTPS_MODE -eq "off") { $webPorts = @($envVals.WEBUI_PORT) }
+if ($envVals.OLLAMA_LAN -eq "true") { $webPorts = @($webPorts) + @($envVals.OLLAMA_PORT) | Select-Object -Unique }
 Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "OllamaStack-*" } |
     ForEach-Object { Remove-NetFirewallHyperVRule -Name $_.Name -ErrorAction SilentlyContinue }
 New-NetFirewallHyperVRule -Name "OllamaStack-Web" -DisplayName "Ollama portal (olama-setup)" -Direction Inbound `
     -VMCreatorId $WslVmId -Protocol TCP -LocalPorts $webPorts -Action Allow | Out-Null
-Write-Ok "[Firewall] Allowed inbound TCP $($webPorts -join ', ') to WSL. Ollama's API port stays closed to the network."
+if ($envVals.OLLAMA_LAN -eq "true") {
+    Write-Ok "[Firewall] Allowed inbound TCP $($webPorts -join ', ') to WSL, including Ollama's API (no password)."
+} else {
+    Write-Ok "[Firewall] Allowed inbound TCP $($webPorts -join ', ') to WSL. Ollama's API port stays closed to the network."
+}
 
 # --- Step 9: Start it now (via the task when autostart is on, so that path is tested) ---
 $portSuffix = if ($envVals.HTTPS_PORT -and $envVals.HTTPS_PORT -ne "443") { ":" + $envVals.HTTPS_PORT } else { "" }
@@ -317,10 +334,14 @@ $lanIps = Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred -ErrorAct
     ForEach-Object { $_.IPAddress }
 $scheme = if ($envVals.HTTPS_MODE -eq "off") { "http" } else { "https" }
 $lanPort = if ($envVals.HTTPS_MODE -eq "off") { ":" + $envVals.WEBUI_PORT } else { $portSuffix }
-$reachable = @()
+$reachable = @(); $apiReachable = @()
 foreach ($ip in $lanIps) {
     $c = curl.exe -sk -o NUL -w "%{http_code}" -m 4 "${scheme}://${ip}${lanPort}/health" 2>$null
     if ($c -eq "200") { $reachable += $ip }
+    if ($envVals.OLLAMA_LAN -eq "true") {
+        $c = curl.exe -s -o NUL -w "%{http_code}" -m 4 "http://${ip}:$($envVals.OLLAMA_PORT)/api/tags" 2>$null
+        if ($c -eq "200") { $apiReachable += $ip }
+    }
 }
 
 $url = switch ($envVals.HTTPS_MODE) {
@@ -338,6 +359,10 @@ if ($reachable) {
 } else {
     Write-Step "  Other devices: could not confirm LAN access from this PC. If they can't connect,"
     Write-Step "  check that your network is set to Private and the Windows firewall allows the ports."
+}
+foreach ($ip in $apiReachable) { Write-Host "  Ollama API:    http://${ip}:$($envVals.OLLAMA_PORT)  (no password)" -ForegroundColor White }
+if ($envVals.OLLAMA_LAN -eq "true" -and -not $apiReachable) {
+    Write-Step "  Ollama API: could not confirm access on the network from this PC."
 }
 if ($envVals.HTTPS_MODE -eq "self-signed") {
     Write-Host "  Install this on other devices to remove the browser warning:" -ForegroundColor White

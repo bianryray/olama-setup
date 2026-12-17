@@ -272,6 +272,14 @@ Raise it in `.env` and run `start.cmd` / `docker compose up -d` to apply. If a m
 longer fits in GPU memory, Ollama moves part of it to the CPU and answers get much slower:
 `docker exec ollama ollama ps` shows the split (`100% GPU` is what you want).
 
+### Ollama's own API on port 11434 (no key)
+
+Many agent tools speak Ollama's API natively (provider "Ollama", URL
+`http://<server-ip>:11434`). It has no password, so on Windows it's only reachable from other
+devices if you answered **yes** to "Open the Ollama API to the network?" during install. To
+change it later, set `OLLAMA_LAN=true` (or `false`) in `.env` and run `install.cmd` again.
+Only open it on a network you trust, or limit it to your own devices at your router/firewall.
+
 ### On the server itself
 
 Apps running on the server can use Ollama directly, without a key:
@@ -345,8 +353,10 @@ Plain HTTP on `WEBUI_PORT`, as before.
 ## Security
 
 - **Ollama's API (port 11434) has no login.** Anyone who can reach it can run and pull
-  models. Block it at your firewall, or set `OLLAMA_BIND=127.0.0.1` in `.env`, if only the
-  portal should be used from other devices. Apps on other devices can use Open WebUI's
+  models. On Windows the installer asks whether to open it to the network (`OLLAMA_LAN` in
+  `.env`; default no). On Linux / macOS it listens on the network unless you set
+  `OLLAMA_BIND=127.0.0.1`; block it at your firewall if only the portal should be used from
+  other devices. Apps on other devices can use Open WebUI's
   OpenAI-compatible API with a per-user key instead (see
   [Using It From Other Apps](#using-it-from-other-apps)).
 - **Open WebUI (port 3000)** requires a login; new users wait for admin approval.
